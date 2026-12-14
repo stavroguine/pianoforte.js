@@ -1,0 +1,148 @@
+/// <reference lib="webworker" />
+/**
+ * Physics worker. The same script serves two roles: the live simulation (driven
+ * by messages, streams frames ~60 times per second) and on-demand measurements.
+ */
+import { actionSpec } from '../actions/registry';
+import type { ActionId } from '../spec/types';
+import { measureAction, touchWeights } from './measure';
+import type { FromWorker, KeyCommand, ProgramStep, ToWorker } from './protocol';
+import { NOTES, Recorder, Simulation, snapshotStride } from './simulation';
+
+let notes: number[] = [...NOTES];
+
+const FRAME_MS = 16;
+const MAX_CHUNK = 0.05;
+const RECORD_INTERVAL = 2.5e-4;
+const RECORD_SECONDS = 2;
+
+let sim: Simulation | null = null;
+let recorder: Recorder | null = null;
+let scratch = new Float32Array(0);
+let timeScale = 1;
+let paused = false;
+let selected = 60;
+let lastWall = 0;
+let pendingStep = 0;
+let timer: ReturnType<typeof setInterval> | null = null;
+let program: (ProgramStep & { t: number })[] = [];
+
+function post(msg: FromWorker, transfer: Transferable[] = []): void {
+  (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
+}
+
+function setup(action: ActionId, reg: Record<string, number>, which: number[]): void {
+  const spec = actionSpec(action);
+  notes = which;
+  sim = new Simulation(spec, reg, notes);
+  const stride = snapshotStride(spec) * notes.length;
+  scratch = new Float32Array(stride);
+  recorder = new Recorder(stride, Math.round(RECORD_SECONDS / RECORD_INTERVAL), RECORD_INTERVAL);
+  post({ type: 'ready', action, stride: snapshotStride(spec), notes: [...notes] });
+  lastWall = performance.now();
+  if (!timer) timer = setInterval(tick, FRAME_MS);
+}
+
+function advance(s: Simulation, seconds: number) {
+  const events = [];
+  let left = seconds;
+  while (left > 1e-9) {
+    const chunk = Math.min(RECORD_INTERVAL, left);
+    while (program.length && program[0].t <= s.t) {
+      const step = program.shift()!;
+      applyKey(step.note, step);
+    }
+    events.push(...s.advance(chunk));
+    recorder?.record(s.t, (out) => s.snapshot(out), scratch);
+    left -= chunk;
+  }
+  return events;
+}
+
+function tick(): void {
+  if (!sim) return;
+  const now = performance.now();
+  const wall = (now - lastWall) / 1000;
+  lastWall = now;
+  let want = paused ? 0 : Math.min(wall * timeScale, MAX_CHUNK);
+  want += pendingStep;
+  pendingStep = 0;
+  const t0 = performance.now();
+  const events = want > 0 ? advance(sim, want) : [];
+  const cost = (performance.now() - t0) / 1000;
+  const data = new Float32Array(snapshotStride(sim.spec) * notes.length);
+  sim.snapshot(data);
+  post(
+    {
+      type: 'frame', t: sim.t, notes, data, live: notes.includes(selected) ? sim.live(selected) : null, events,
+      sustain: sim.sustain, soft: sim.soft, load: want > 0 ? cost / Math.max(wall, 1e-3) : 0,
+    },
+    [data.buffer],
+  );
+}
+
+function applyKey(note: number, msg: KeyCommand): void {
+  const k = sim?.key(note);
+  if (!k) return;
+  if (msg.cmd === 'stroke') k.stroke(msg.speed);
+  else if (msg.cmd === 'release') k.release();
+  else if (msg.cmd === 'drag') k.drag(msg.depth);
+  else k.pushForce(msg.newtons);
+}
+
+function handle(msg: ToWorker): void {
+  switch (msg.type) {
+    case 'init':
+      selected = msg.selected;
+      setup(msg.action, msg.reg, msg.notes);
+      break;
+    case 'setAction':
+      setup(msg.action, msg.reg, msg.notes);
+      recorder?.clear();
+      break;
+    case 'setRegulation':
+      sim?.setRegulation(msg.reg);
+      break;
+    case 'hardness':
+      sim?.setHardness(msg.value);
+      break;
+    case 'key':
+      applyKey(msg.note, msg);
+      break;
+    case 'program':
+      if (sim) program = msg.steps.map((st) => ({ ...st, t: sim!.t + st.at })).sort((a, b) => a.t - b.t);
+      break;
+    case 'pedal':
+      sim?.setPedal(msg.pedal, msg.value);
+      break;
+    case 'time':
+      if (msg.scale !== undefined) timeScale = msg.scale;
+      if (msg.paused !== undefined) paused = msg.paused;
+      if (msg.stepMs) pendingStep += msg.stepMs / 1000;
+      break;
+    case 'select':
+      selected = msg.note;
+      break;
+    case 'replay': {
+      if (!recorder || !sim) return;
+      const { frames, times } = recorder.export();
+      post({ type: 'replay', frames, times, stride: snapshotStride(sim.spec) }, [frames.buffer, times.buffer]);
+      break;
+    }
+    case 'measure': {
+      const spec = actionSpec(msg.action);
+      const result = measureAction(spec, msg.reg);
+      if (msg.weights) Object.assign(result, touchWeights(spec, msg.reg, result.keyDip));
+      post({ type: 'measured', id: msg.id, result });
+      break;
+    }
+  }
+}
+
+self.onmessage = (e: MessageEvent<ToWorker>) => {
+  try {
+    handle(e.data);
+  } catch (err) {
+    post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+  }
+};

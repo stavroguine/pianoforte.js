@@ -1,0 +1,72 @@
+# Progress log
+
+## 2026-12-14 — v1 complete (Phases 0–8)
+
+### Done
+- **Phase 0 — data.** Two complete, measured multibody models: Hirschkorn 2004 (Boston GP grand action,
+  Steinway design) and Masoudi 2012 (prototype vertical action). French vocabulary from Leroy 2019 and
+  Levander 2019. See `docs/sources.md`, `docs/data-sheets/`, `docs/glossary.md`, `docs/drawings/*.svg`.
+- **Phase 1–2 — 3D and physics.** Planar multibody solver (reduced coordinates, felt contacts with
+  hysteresis, capped friction, springs, bridle strap, waveguide string) in Web Workers; Three.js
+  WebGPURenderer (WebGL2 fallback); clickable parts, labels, x-ray, isolate-note, camera presets.
+- **Phase 3 — regulation.** Every regulation point in `src/actions/*/regulation.ts`; factory values found by
+  regulating the simulated action in technician order (`scripts/calibrate.ts`). Faults emerge on their own
+  (`src/physics/faults.test.ts`).
+- **Phase 4 — sound and pedals.** AudioWorklet modal synthesizer driven by simulated hammer speed and
+  contact time; dampers; sustain; una corda (grand) and half-blow (upright).
+- **Phase 5 — keyboard and inputs.** 13 keys C4–C5, mouse/keyboard strip, Web MIDI (notes, CC64, CC67),
+  7 test strokes, slow replay with stroke chart.
+- **Phase 6 — upright.** Same tools as the grand.
+- **Phase 7 — lessons.** 8 guided lessons (FR/EN) with tasks checked against the simulation.
+- **Phase 8 — release.** Docker image (Node build → Caddy, `tls internal`), Compose file, README with the
+  certificate procedure; tested locally over HTTPS.
+
+### Regulated factory state (simulation)
+| | Grand | Upright |
+|---|---|---|
+| Key dip | 10.0 mm | 10.5 mm |
+| Blow | 48.0 mm | 48.0 mm |
+| Let-off | 1.0 mm | 2.1 mm |
+| Drop | 3.0 mm | — |
+| Backcheck | 15.0 mm | 15.0 mm |
+| Lost motion | — | 0.5 mm |
+| Dampers lift at | 50 % of dip | 50 % of dip |
+| Down / up weight | 51 g / 29 g | 72 g / 30 g |
+| Medium blow | 3.5 m/s, contact ≈ 2 ms | — |
+| Fortissimo | 6.5 m/s, contact ≈ 2 ms | — |
+
+### Verification
+- 92 unit/integration tests (Vitest), 97.7 % line coverage of non-rendering code.
+- 8 Playwright end-to-end tests (production build), screenshots at 1024/1440/1920 px.
+- Docker image built and served over HTTPS locally (secure context, sound engine, strike OK).
+
+### Deviations from the plan (and why)
+- Teaching texts are typed TypeScript objects `{ fr, en }`, not Markdown files: the compiler and a test
+  guarantee both languages are complete.
+- UI in plain TypeScript components (no Lit): fewer dependencies.
+- Selection highlighted with emissive materials instead of the TSL outline pass: identical on WebGPU and WebGL2.
+- Physics split over up to 4 live workers (notes dealt round-robin): one key costs ~60–90 % of a core at
+  20 µs steps; a 40 µs step was tested and rejected (fortissimo hammers passed through the string).
+- Key dip is measured geometrically (dip block), let-off as the hammer's closest approach on a slow descent.
+- Upright lost motion regulated to 0.5 mm (reference guide: about 1 mm): with 1 mm the prototype geometry
+  leaves too little travel for a 2 mm let-off at 10.5 mm dip. The upright touch is heavier (72 g down)
+  because of the prototype's measured damper spring; key leads (37 g) keep a firm return (30 g up).
+- The upright backcheck felt position is our design; its check distance is steep (≈13 mm per mm of wire).
+
+### 2026-12-14 (later) — fixes and whole-piano view
+- **Bug fixed: black keys broke the action.** Black keys are played 50 mm further back; their front-rail
+  felt moved but the key's underside contact segment did not, so they had no bottom stop and the finger
+  drove the key round until the action came apart. The segment now moves with the felt; the finger never
+  pushes beyond 16 mm (safety); never-moved keys report a correct depth. Regression tests for a black-key
+  chord on both actions.
+- **Whole opened piano**: `src/render/pianoShell.ts` — grand (Model B proportions: rim, propped lid,
+  soundboard, plate, 88 strings with copper bass, full keyboard, legs, lyre) and upright (U1 proportions:
+  case, open top, back and plate, vertical strings, kneeboard, toe blocks, pedals), with the 75 other notes'
+  actions drawn at rest (instanced, low detail). Shown in the *Whole piano* view; close views keep only the
+  simulated octave (and strings) so sections stay readable. *Enlarge view* folds the side panel.
+
+### Open items
+1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
+   how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.
+2. Roadmap (PLAN §14): historical actions, fault-diagnosis mode, grand/upright comparison, tablet/PWA,
+   middle pedals, flexible shank and key, 88 keys.

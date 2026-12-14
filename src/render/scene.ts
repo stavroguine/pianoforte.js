@@ -1,0 +1,182 @@
+/**
+ * Renderer, camera, lights, controls, drafting-grid backdrop and part labels.
+ * Units are millimetres. WebGPU when available, WebGL2 otherwise (automatic).
+ */
+import * as THREE from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import type { ActionView, PartMeshData } from './actionView';
+
+export type CameraPreset = 'side' | 'threeQuarter' | 'front' | 'close' | 'piano';
+
+const PRESETS: Record<CameraPreset, THREE.Vector3> = {
+  side: new THREE.Vector3(0, 30, 1450),
+  threeQuarter: new THREE.Vector3(820, 520, 1250),
+  front: new THREE.Vector3(1500, 260, 260),
+  close: new THREE.Vector3(30, 20, 640),
+  piano: new THREE.Vector3(1900, 2000, 2500),
+};
+
+export class SceneRenderer {
+  readonly renderer: THREE.WebGPURenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly controls: OrbitControls;
+  readonly labels: CSS2DRenderer;
+  private view: ActionView | null = null;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private tween: { from: THREE.Vector3; to: THREE.Vector3; tFrom: THREE.Vector3; tTo: THREE.Vector3; start: number; dur: number } | null = null;
+  private labelObjects: CSS2DObject[] = [];
+  onFrame: (() => void) | null = null;
+
+  constructor(private readonly host: HTMLElement) {
+    this.renderer = new THREE.WebGPURenderer({ antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    host.appendChild(this.renderer.domElement);
+    this.labels = new CSS2DRenderer();
+    this.labels.domElement.className = 'label-layer';
+    host.appendChild(this.labels.domElement);
+
+    this.camera = new THREE.PerspectiveCamera(20, 1, 5, 20000);
+    this.camera.position.copy(PRESETS.side);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 120;
+    this.controls.maxDistance = 6500;
+
+    this.scene.background = new THREE.Color(0xf2ecdf);
+    this.addLights();
+    this.addBackdrop();
+    new ResizeObserver(() => this.resize()).observe(host);
+  }
+
+  async init(): Promise<void> {
+    await this.renderer.init();
+    this.resize();
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** True when the renderer runs on the WebGPU backend (false: WebGL2 fallback). */
+  isWebGPU(): boolean {
+    const backend = (this.renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
+    return Boolean(backend?.isWebGPUBackend);
+  }
+
+  private addLights(): void {
+    this.scene.add(new THREE.HemisphereLight(0xfff6e6, 0x5a4636, 1.6));
+    const key = new THREE.DirectionalLight(0xfff1dc, 2.4);
+    key.position.set(300, 700, 600);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    const cam = key.shadow.camera as THREE.OrthographicCamera;
+    cam.left = -400;
+    cam.right = 400;
+    cam.top = 400;
+    cam.bottom = -300;
+    cam.near = 100;
+    cam.far = 2000;
+    key.shadow.bias = -0.0005;
+    this.scene.add(key);
+    const rim = new THREE.DirectionalLight(0xd8e4f0, 0.7);
+    rim.position.set(-500, 200, -400);
+    this.scene.add(rim);
+  }
+
+  /** Drafting-paper grid behind the instrument (10 mm squares, bold every 50 mm) and a floor. */
+  private addBackdrop(): void {
+    const make = (step: number, color: number, opacity: number): THREE.LineSegments => {
+      const pts: number[] = [];
+      for (let x = -2300; x <= 900; x += step) pts.push(x, -700, 0, x, 1300, 0);
+      for (let y = -700; y <= 1300; y += step) pts.push(-2300, y, 0, 900, y, 0);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+      const l = new THREE.LineSegments(g, m);
+      l.position.z = -900;
+      return l;
+    };
+    this.scene.add(make(10, 0xb8a888, 0.3));
+    this.scene.add(make(50, 0x9c8a66, 0.55));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9000, 6000), new THREE.MeshStandardMaterial({ color: 0xe6dcc6, roughness: 0.9 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(-700, -701, 0);
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+  }
+
+  setView(view: ActionView): void {
+    if (this.view) this.scene.remove(this.view.group);
+    this.view = view;
+    this.scene.add(view.group);
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || 1;
+    const h = this.host.clientHeight || 1;
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Smoothly move the camera to a preset (or an explicit offset) around a target point (mm). */
+  goTo(preset: CameraPreset | THREE.Vector3, target: THREE.Vector3, ms = 700): void {
+    const to = target.clone().add(preset instanceof THREE.Vector3 ? preset : PRESETS[preset]);
+    this.tween = { from: this.camera.position.clone(), to, tFrom: this.controls.target.clone(), tTo: target.clone(), start: performance.now(), dur: ms };
+  }
+
+  /** Keep the current viewing angle but move the target. */
+  retarget(target: THREE.Vector3, ms = 500): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    this.tween = { from: this.camera.position.clone(), to: target.clone().add(offset), tFrom: this.controls.target.clone(), tTo: target.clone(), start: performance.now(), dur: ms };
+  }
+
+  private frame(): void {
+    if (this.tween) {
+      const t = Math.min(1, (performance.now() - this.tween.start) / this.tween.dur);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      this.camera.position.lerpVectors(this.tween.from, this.tween.to, e);
+      this.controls.target.lerpVectors(this.tween.tFrom, this.tween.tTo, e);
+      if (t >= 1) this.tween = null;
+    }
+    this.controls.update();
+    this.view?.setCameraZ(this.camera.position.z);
+    this.onFrame?.();
+    this.renderer.render(this.scene, this.camera);
+    this.labels.render(this.scene, this.camera);
+  }
+
+  /** Part under a screen position (client coordinates), or null. */
+  pick(clientX: number, clientY: number): { data: PartMeshData; point: THREE.Vector3 } | null {
+    if (!this.view) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.view.pickables(), false);
+    for (const h of hits) {
+      if (!h.object.visible) continue;
+      const mat = (h.object as THREE.Mesh).material as THREE.Material;
+      if (mat.transparent && mat.opacity < 0.2) continue;
+      return { data: h.object.userData as PartMeshData, point: h.point };
+    }
+    return null;
+  }
+
+  /** Show name labels on the parts of one note. */
+  setLabels(items: { object: THREE.Object3D; local: THREE.Vector3; text: string }[]): void {
+    for (const l of this.labelObjects) l.removeFromParent();
+    this.labelObjects = items.map(({ object, local, text }) => {
+      const div = document.createElement('div');
+      div.className = 'part-label';
+      div.textContent = text;
+      const obj = new CSS2DObject(div);
+      obj.position.copy(local);
+      object.add(obj);
+      return obj;
+    });
+  }
+}
