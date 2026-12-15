@@ -65,6 +65,16 @@
   actions drawn at rest (instanced, low detail). Shown in the *Whole piano* view; close views keep only the
   simulated octave (and strings) so sections stay readable. *Enlarge view* folds the side panel.
 
+### 2026-12-15 — case and handedness fixes
+- **Grand front opened.** The rim was extruded from the closed case outline, which put a black wall across
+  the keyboard. It is now a U-shaped band ending at the back of the cheek blocks; the lid is cut to match.
+- **Instrument no longer mirrored.** Geometry is authored with x towards the player, y up, z towards the
+  treble, which in a right-handed scene put the treble on the player's left. Everything authored now sits
+  under `SceneRenderer.world`, a reflection z → −z (both renderers flip face winding for it). Camera targets
+  are given in authored coordinates and converted; camera offsets and presets are world-space. The section
+  view looks the same (now seen from the bass side); the whole-piano views look from the treble side, where
+  the grand's lid opens. The drafting grid moves to whichever side faces away from the camera.
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

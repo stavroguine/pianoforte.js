@@ -1,6 +1,12 @@
 /**
  * Renderer, camera, lights, controls, drafting-grid backdrop and part labels.
  * Units are millimetres. WebGPU when available, WebGL2 otherwise (automatic).
+ *
+ * Instrument geometry is authored with x towards the player, y up and z towards the treble.
+ * In a right-handed scene that puts the treble on the player's left, so everything authored
+ * sits under `world`, a reflection z → −z: in world space the treble is at −z, on the right of
+ * a player facing the keyboard. Points handed to the camera (targets) are authored points;
+ * camera offsets and presets are in world space.
  */
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -23,6 +29,10 @@ export class SceneRenderer {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   readonly labels: CSS2DRenderer;
+  /** Parent of every authored object (action view, piano shell): mirrors z, see the file header. */
+  readonly world = new THREE.Group();
+  private readonly backdrop = new THREE.Group();
+  private readonly scratch = new THREE.Vector3();
   private view: ActionView | null = null;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -49,6 +59,9 @@ export class SceneRenderer {
     this.controls.maxDistance = 6500;
 
     this.scene.background = new THREE.Color(0xf2ecdf);
+    this.world.scale.z = -1;
+    this.world.updateMatrixWorld();
+    this.scene.add(this.world);
     this.addLights();
     this.addBackdrop();
     new ResizeObserver(() => this.resize()).observe(host);
@@ -86,7 +99,10 @@ export class SceneRenderer {
     this.scene.add(rim);
   }
 
-  /** Drafting-paper grid behind the instrument (10 mm squares, bold every 50 mm) and a floor. */
+  /**
+   * Drafting-paper grid behind the instrument (10 mm squares, bold every 50 mm) and a floor.
+   * The grid stands 900 mm from the action plane on whichever side faces away from the camera.
+   */
   private addBackdrop(): void {
     const make = (step: number, color: number, opacity: number): THREE.LineSegments => {
       const pts: number[] = [];
@@ -95,12 +111,11 @@ export class SceneRenderer {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
-      const l = new THREE.LineSegments(g, m);
-      l.position.z = -900;
-      return l;
+      return new THREE.LineSegments(g, m);
     };
-    this.scene.add(make(10, 0xb8a888, 0.3));
-    this.scene.add(make(50, 0x9c8a66, 0.55));
+    this.backdrop.add(make(10, 0xb8a888, 0.3), make(50, 0x9c8a66, 0.55));
+    this.backdrop.position.z = -900;
+    this.scene.add(this.backdrop);
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(9000, 6000), new THREE.MeshStandardMaterial({ color: 0xe6dcc6, roughness: 0.9 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(-700, -701, 0);
@@ -109,9 +124,14 @@ export class SceneRenderer {
   }
 
   setView(view: ActionView): void {
-    if (this.view) this.scene.remove(this.view.group);
+    if (this.view) this.world.remove(this.view.group);
     this.view = view;
-    this.scene.add(view.group);
+    this.world.add(view.group);
+  }
+
+  /** World position of a point authored in instrument coordinates. */
+  toWorld(p: THREE.Vector3): THREE.Vector3 {
+    return this.world.localToWorld(p.clone());
   }
 
   resize(): void {
@@ -123,16 +143,21 @@ export class SceneRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Smoothly move the camera to a preset (or an explicit offset) around a target point (mm). */
+  /**
+   * Smoothly move the camera to a preset (or an explicit world-space offset) around a target
+   * point authored in instrument coordinates (mm).
+   */
   goTo(preset: CameraPreset | THREE.Vector3, target: THREE.Vector3, ms = 700): void {
-    const to = target.clone().add(preset instanceof THREE.Vector3 ? preset : PRESETS[preset]);
-    this.tween = { from: this.camera.position.clone(), to, tFrom: this.controls.target.clone(), tTo: target.clone(), start: performance.now(), dur: ms };
+    const tTo = this.toWorld(target);
+    const to = tTo.clone().add(preset instanceof THREE.Vector3 ? preset : PRESETS[preset]);
+    this.tween = { from: this.camera.position.clone(), to, tFrom: this.controls.target.clone(), tTo, start: performance.now(), dur: ms };
   }
 
-  /** Keep the current viewing angle but move the target. */
+  /** Keep the current viewing angle but move the target (authored coordinates). */
   retarget(target: THREE.Vector3, ms = 500): void {
+    const tTo = this.toWorld(target);
     const offset = this.camera.position.clone().sub(this.controls.target);
-    this.tween = { from: this.camera.position.clone(), to: target.clone().add(offset), tFrom: this.controls.target.clone(), tTo: target.clone(), start: performance.now(), dur: ms };
+    this.tween = { from: this.camera.position.clone(), to: tTo.clone().add(offset), tFrom: this.controls.target.clone(), tTo, start: performance.now(), dur: ms };
   }
 
   private frame(): void {
@@ -144,7 +169,8 @@ export class SceneRenderer {
       if (t >= 1) this.tween = null;
     }
     this.controls.update();
-    this.view?.setCameraZ(this.camera.position.z);
+    this.backdrop.position.z = this.camera.position.z >= this.controls.target.z ? -900 : 900;
+    this.view?.setCameraZ(this.world.worldToLocal(this.scratch.copy(this.camera.position)).z);
     this.onFrame?.();
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);

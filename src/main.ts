@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     scene.setView(view);
     shell = new PianoShell(action, view.materials);
     shell.group.visible = store.get().view.shell;
-    scene.scene.add(shell.group);
+    scene.world.add(shell.group);
     view.setSelection(store.get().selectedNote, store.get().selectedPart);
     view.setViewMode({ xray: store.get().view.xray, focus: store.get().view.focus });
     scene.goTo('side', view.focusPoint(store.get().selectedNote), 10);

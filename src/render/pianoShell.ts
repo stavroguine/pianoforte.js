@@ -301,11 +301,14 @@ export class PianoShell {
     return !close;
   }
 
-  /** Camera target and offset (mm) for the whole-piano view. */
+  /**
+   * Whole-piano view: target authored in instrument coordinates, camera offset in world space
+   * (where the treble is at −z). Both views look from the treble side, where the grand's lid opens.
+   */
   pianoView(): { target: THREE.Vector3; offset: THREE.Vector3 } {
     return this.action === 'grand'
-      ? { target: new THREE.Vector3(-800, 80, -23), offset: new THREE.Vector3(3400, 2500, 4300) }
-      : { target: new THREE.Vector3(-120, -60, -23), offset: new THREE.Vector3(3900, 1400, 2900) };
+      ? { target: new THREE.Vector3(-800, 80, -23), offset: new THREE.Vector3(3400, 2500, -4300) }
+      : { target: new THREE.Vector3(-120, -60, -23), offset: new THREE.Vector3(3900, 1400, -2900) };
   }
 
   dispose(): void {
