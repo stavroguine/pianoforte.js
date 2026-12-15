@@ -76,6 +76,28 @@ function grandOutline(): THREE.Vector2[] {
   return dedupe(s.getPoints(40));
 }
 
+/** Where the grand's rim arms (and the lid) stop: the back of the cheek blocks, as on the real case. */
+const RIM_FRONT_X = -80;
+const RIM_WIDTH = 55;
+
+/**
+ * Cut the closed case outline open at the keyboard end. The outline starts at the bass front
+ * corner and ends at the treble front corner; both are moved back to x = xFront.
+ */
+function openAtFront(outer: THREE.Vector2[], xFront: number): THREE.Vector2[] {
+  const n = outer.length;
+  return [new THREE.Vector2(xFront, outer[0].y), ...outer.slice(1, n - 1), new THREE.Vector2(xFront, outer[n - 1].y)];
+}
+
+/** The rim as a U-shaped band: tail and both sides, open where the keyboard and action come out. */
+function openRim(outer: THREE.Vector2[], width: number, xFront: number): THREE.Shape {
+  const n = outer.length;
+  const inner = offsetInward(outer, width);
+  const outside = openAtFront(outer, xFront);
+  const inside = [new THREE.Vector2(xFront, outer[0].y + width), ...inner.slice(1, n - 1), new THREE.Vector2(xFront, outer[n - 1].y - width)];
+  return new THREE.Shape([...outside, ...inside.reverse()]);
+}
+
 function stringLength(action: ActionId, note: number): number {
   const c4 = action === 'grand' ? 0.62 : 0.53;
   const max = action === 'grand' ? 1.62 : 1.08;
@@ -115,10 +137,8 @@ export class PianoShell {
 
   private buildGrand(): void {
     const outer = grandOutline();
-    const inner = offsetInward(outer, 55);
-    const rim = new THREE.Shape(outer);
-    rim.holes.push(new THREE.Path([...inner].reverse()));
-    this.add(extrudeDown(rim, 215, 335), 'lacquer', 'case');
+    const inner = offsetInward(outer, RIM_WIDTH);
+    this.add(extrudeDown(openRim(outer, RIM_WIDTH, RIM_FRONT_X), 215, 335), 'lacquer', 'case');
 
     const clip = (pts: THREE.Vector2[], xMax: number): THREE.Vector2[] => dedupe(pts.map((p) => new THREE.Vector2(Math.min(p.x, xMax), p.y)));
     this.add(extrudeDown(new THREE.Shape(clip(inner, -300)), 60, 8), 'spruce', 'case');
@@ -130,7 +150,7 @@ export class PianoShell {
     this.add(box(-150, -70, 182, 196, CASE_Z0 + 55, CASE_Z1 - 55), 'castIron', 'case');
 
     // Lid, hinged on the bass spine, propped open.
-    const lidPts = outer.map((p) => new THREE.Vector2(p.x, p.y - CASE_Z0));
+    const lidPts = openAtFront(outer, RIM_FRONT_X).map((p) => new THREE.Vector2(p.x, p.y - CASE_Z0));
     const lid = new THREE.Group();
     lid.position.set(0, 215, CASE_Z0);
     lid.rotation.x = -0.6;

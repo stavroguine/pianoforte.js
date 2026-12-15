@@ -19,6 +19,18 @@ for (const a of actions) {
   else if (kind === 'wait') await page.waitForTimeout(Number(arg));
   else if (kind === 'key') await page.locator('.keyboard .white').nth(Number(arg)).click();
   else if (kind === 'eval') await page.evaluate(arg);
+  else if (kind === 'drag') {
+    // Orbit the camera: drag:dx,dy (pixels) from the centre of the 3D view.
+    const [dx, dy] = arg.split(',').map(Number);
+    const box = await page.locator('.viewport canvas').first().boundingBox();
+    if (!box) continue;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + (dy || 0), { steps: 20 });
+    await page.mouse.up();
+  }
 }
 await page.screenshot({ path: out });
 console.log('saved', out);
