@@ -17,6 +17,7 @@ export const UI = {
   role: { fr: 'Rôle', en: 'Role' },
   material: { fr: 'Matière', en: 'Material' },
   whenItActs: { fr: 'Quand elle agit', en: 'When it acts' },
+  drawingCaption: { fr: 'Vue de côté · pianiste à droite', en: 'Side view · pianist on the right' },
   regulation: { fr: 'Réglage', en: 'Regulation' },
   noRegulation: { fr: 'Cette pièce ne se règle pas directement.', en: 'This part has no direct adjustment.' },
   reset: { fr: 'Réinitialiser', en: 'Reset' },

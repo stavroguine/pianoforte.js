@@ -25,6 +25,8 @@ test.describe('Pianoforte', () => {
     await ready(page);
     await page.getByRole('button', { name: /Let-off button|Bouton d’échappement/ }).first().click();
     await expect(page.locator('.sidebar h2')).toContainText(/Let-off button|Bouton d’échappement/);
+    // The card carries a side-view drawing with the part picked out.
+    await expect(page.locator('.part-drawing svg .pd-on').first()).toBeVisible();
     // Values are shown as the adjustment from factory regulation (let-off factory: -2.055 mm).
     await expect(page.locator('.reg-value').first()).toContainText(/^0[.,]00 mm$/);
     await page.locator('.reg input[type=range]').first().fill('-1.55');

@@ -10,7 +10,6 @@ import { startMidi } from './input/midi';
 import { PhysicsClient } from './physics/client';
 import { ActionView, type PartMeshData } from './render/actionView';
 import { PianoShell } from './render/pianoShell';
-import { NOTES, snapshotStride } from './physics/simulation';
 import { SceneRenderer, type CameraPreset } from './render/scene';
 import { createChart, strokeSeries } from './ui/chart';
 import { h } from './ui/dom';
@@ -142,9 +141,8 @@ async function main(): Promise<void> {
     view.update(f.data);
     view.applyPedals(f.sustain, f.soft);
     // Static rows of the other notes take the rest pose of a simulated key at rest.
-    const stride = snapshotStride(view.spec);
-    const i = NOTES.indexOf(64);
-    if (shell && f.data[i * stride] !== 0 && Math.abs(f.data[i * stride + stride - 1]) < 1e-4) shell.buildRows(view, f.data.subarray(i * stride, (i + 1) * stride));
+    const rest = c.restPose();
+    if (shell && rest) shell.buildRows(view, rest);
   };
   scene.onFrame = () => {
     if (!view) return;

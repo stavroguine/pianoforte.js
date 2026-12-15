@@ -96,6 +96,29 @@ describe('Controller', () => {
     expect(c.strikesSinceStep).toBe(2);
   });
 
+  it('remembers the pose of a key at rest for the part drawings', () => {
+    const { c, store } = setup();
+    const onFrame = (c as unknown as { onFrame: (f: FramePayload) => void }).onFrame.bind(c);
+    const stride = c.spec().bodies.length + 2;
+    const frame = (keyAngle: number, depth: number): FramePayload => {
+      const data = new Float32Array(2 * stride);
+      data[stride] = keyAngle;
+      data[2 * stride - 1] = depth;
+      return { type: 'frame', t: 1, notes: [63, 64], data, live: null, events: [], sustain: 0, soft: 0, load: 1 };
+    };
+    expect(c.restPose()).toBeNull();
+    onFrame(frame(0, 0)); // not simulated yet
+    expect(c.restPose()).toBeNull();
+    onFrame(frame(0.03, 0));
+    expect(c.restPose()?.[0]).toBeCloseTo(0.03);
+    onFrame(frame(-0.02, 0.009)); // key pressed: keep the rest pose
+    expect(c.restPose()?.[0]).toBeCloseTo(0.03);
+    store.set({ ready: false }); // switching action: ignore frames until the new one is ready
+    onFrame(frame(0.05, 0));
+    expect(c.restPose()?.[0]).toBeCloseTo(0.03);
+    expect(c.restPose('upright')).toBeNull();
+  });
+
   it('cuts a replay window around the last strike', async () => {
     const { c } = setup();
     const r = await c.fetchReplay();

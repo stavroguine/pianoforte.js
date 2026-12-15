@@ -5,6 +5,7 @@ import { partInfo, type Phase } from '../content/parts';
 import { MEASURES, REGULATION_TEXT } from '../content/regulation';
 import type { MeasureId, MeasureTarget, RegulationSpec } from '../spec/types';
 import { h } from './dom';
+import { partDrawing } from './partDrawing';
 
 const PHASES: [Phase, Parameters<typeof t>[0]][] = [
   ['rest', 'phaseRest'],
@@ -91,6 +92,7 @@ export function partPanel(c: Controller, partId: string): HTMLElement {
       h('button', { class: 'linkbtn', onclick: () => c.selectPart(null) }, t('back')),
       h('div', { class: 'eyebrow', style: 'margin-top:10px' }, info ? t(GROUP_KEY[info.group]) : ''),
       h('h2', {}, info ? tr(info.name) : partId),
+      partDrawing(c, partId, info ? tr(info.name) : partId),
       info && h('p', { class: 'lead' }, tr(info.short)),
       info && s.level === 'technician' && h('p', {}, tr(info.long)),
       info && h('dl', { class: 'meta' }, h('dt', {}, t('material')), h('dd', {}, tr(info.material))),

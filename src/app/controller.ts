@@ -5,6 +5,8 @@ import { TEST_STROKES, keySpeed, type TestId } from '../input/testStrokes';
 import type { PhysicsClient, ReplayData } from '../physics/client';
 import { factoryRegulation } from '../physics/model';
 import type { FramePayload } from '../physics/protocol';
+import { snapshotStride } from '../physics/simulation';
+import { SKETCH_NOTE } from '../drawing/partSketch';
 import type { ActionId, ActionSpec } from '../spec/types';
 import type { Store } from './store';
 
@@ -22,6 +24,8 @@ export class Controller {
   private measureSeq = 0;
   /** Strikes since the current lesson step opened. */
   strikesSinceStep = 0;
+  /** Latest snapshot of a key at rest, per action (joint coordinates, string, depth). */
+  private readonly rest: Partial<Record<ActionId, Float32Array>> = {};
 
   constructor(
     readonly store: Store,
@@ -176,7 +180,23 @@ export class Controller {
       } else if (this.store.get().audio === 'on') this.audio.damper(e);
     }
     this.store.set({ live: f.live, lastStrike, strikeCount: this.strikesSinceInput, load: f.load });
+    if (this.store.get().ready) this.captureRest(f);
     this.frameListener?.(f);
+  }
+
+  /** Pose of a key at rest in the live simulation (null until one has been seen). */
+  restPose(action: ActionId = this.store.get().action): Float32Array | null {
+    return this.rest[action] ?? null;
+  }
+
+  private captureRest(f: FramePayload): void {
+    const stride = snapshotStride(this.spec());
+    const i = f.notes.indexOf(SKETCH_NOTE);
+    const o = i * stride;
+    if (i < 0 || f.data.length < o + stride) return;
+    // All zeros: not simulated yet. Last value: key depth (m); at rest it stays below 0.1 mm.
+    if (f.data[o] === 0 || Math.abs(f.data[o + stride - 1]) >= 1e-4) return;
+    this.rest[this.store.get().action] = f.data.slice(o, o + stride);
   }
 
   frameListener: ((f: FramePayload) => void) | null = null;

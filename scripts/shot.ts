@@ -19,6 +19,12 @@ for (const a of actions) {
   else if (kind === 'wait') await page.waitForTimeout(Number(arg));
   else if (kind === 'key') await page.locator('.keyboard .white').nth(Number(arg)).click();
   else if (kind === 'eval') await page.evaluate(arg);
+  else if (kind === 'snap') {
+    // Screenshot one element mid-sequence: snap:file.png@selector
+    const [file, selector] = [arg.slice(0, arg.indexOf('@')), arg.slice(arg.indexOf('@') + 1)];
+    await page.locator(selector).first().screenshot({ path: file });
+    console.log('saved', file);
+  }
   else if (kind === 'drag') {
     // Orbit the camera: drag:dx,dy (pixels) from the centre of the 3D view.
     const [dx, dy] = arg.split(',').map(Number);

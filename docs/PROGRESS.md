@@ -74,6 +74,13 @@
   are given in authored coordinates and converted; camera offsets and presets are world-space. The section
   view looks the same (now seen from the bass side); the whole-piano views look from the treble side, where
   the grand's lid opens. The drafting grid moves to whichever side faces away from the camera.
+- **Part drawings.** Each part card opens with a small side elevation (SVG) of the part, picked out in the
+  accent colour among its neighbours, with a millimetre grid and scale bar. It is drawn from the same 2D
+  profiles and forward kinematics as the 3D view (`src/drawing/partSketch.ts`, rendered by
+  `src/ui/partDrawing.ts`), at the current regulation and at the rest pose of E4 taken from the live
+  simulation (`Controller.restPose()`, which now also feeds the shell's static rows). Strings are framed
+  where the hammer and damper felts meet them. The drawing is made when the card opens; it does not follow
+  the regulation sliders live.
 
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
