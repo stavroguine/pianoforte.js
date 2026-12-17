@@ -1,6 +1,6 @@
 /**
  * Dev helper: CPU and memory of the app in headless Chromium (Linux /proc), idle and
- * while playing E4 every half second. Run it against a production build
+ * while playing E4 every half second (PLAY_EVERY=ms to change it). Run it against a production build
  * (`npm run build && npx vite preview`), e.g. `URL=http://localhost:4173/ npx tsx scripts/perf.ts`.
  *
  * CPU is the time used by every Chromium process, in % of one core. Headless Chromium
@@ -16,6 +16,8 @@ import { execSync } from 'node:child_process';
 const url = process.env.URL ?? 'http://localhost:4173/';
 const IDLE_S = Number(process.env.IDLE_S ?? 20);
 const PLAY_S = Number(process.env.PLAY_S ?? 10);
+/** Time between two clicks on the key (ms). */
+const PLAY_EVERY = Number(process.env.PLAY_EVERY ?? 500);
 const CLK_TCK = Number(execSync('getconf CLK_TCK').toString().trim()) || 100;
 
 interface Proc {
@@ -191,11 +193,11 @@ let strokes = 0;
 const playing = await cpu(async () => {
   playThreads = await rendererThreads(async () => {
     const t0 = performance.now();
-    for (let i = 0; i < PLAY_S * 2; i++) {
+    for (let i = 0; i < (PLAY_S * 1000) / PLAY_EVERY; i++) {
       const b = boxes[i % 3];
       if (b) await page.mouse.click(b.x + b.width / 2, b.y + b.height * 0.8);
       strokes++;
-      const next = t0 + (i + 1) * 500 - performance.now();
+      const next = t0 + (i + 1) * PLAY_EVERY - performance.now();
       if (next > 0) await page.waitForTimeout(next);
     }
   });

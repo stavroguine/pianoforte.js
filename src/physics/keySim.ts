@@ -265,7 +265,12 @@ export class KeySim {
       return;
     }
     const qd = this.dyn.qd;
-    let max = Math.abs(this.dyn.sd) * 10;
+    // The string at the strike point matters to the action only while the hammer touches it.
+    // Otherwise its slow ring-down (and creep under the damper) kept a key awake up to 0.6 s
+    // after its parts were still; it does not drive the sound (the synthesizer has its own
+    // strings), and sleeping freezes it as it freezes the parts' leftover motion.
+    const strike = this.model.idx.strike;
+    let max = strike >= 0 && this.dyn.contactForce[strike] > 0 ? Math.abs(this.dyn.sd) * 10 : 0;
     for (let i = 0; i < qd.length; i++) max = Math.max(max, Math.abs(qd[i]));
     this.quiet = max < 2e-3 ? this.quiet + dt : 0;
     if (this.quiet > 0.06) this.asleep = true;

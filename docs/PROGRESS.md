@@ -197,6 +197,19 @@
 - **Measured, not done**: skipping contacts that cannot touch (a bound on how fast the gap closes)
   would save at most ~20 % of the work (estimated by checking non-touching contacts every 10th step).
 
+### 2026-12-17 — keys sleep once their parts are still (optimisation step 3, second part)
+- **The string no longer keeps a key awake** unless the hammer touches it. After a click the parts
+  were still at ~0.37 s (grand) / ~0.71 s (upright), but the string model at the strike point rang
+  down (1.5 % loss per reflection) and crept under the damper slowly enough to stay just above the
+  sleep threshold until ~1 s. It does not drive the sound (the synthesizer has its own strings);
+  sleeping freezes it like the parts' leftover motion, as at start-up.
+- **Awake time after one click**: grand 0.90–1.26 s → 0.43–0.49 s, upright 1.01–1.12 s → 0.77–0.83 s.
+  Strikes of a grand key played every 0.5 s (it now sleeps between them) stay within 0.5 % of before
+  (3.975–3.999 m/s, contact 1.92 ms); upright results are unchanged (same fingerprint).
+- **Measured in the app** (`scripts/perf.ts`, which takes `PLAY_EVERY`; two runs each): one click every
+  2 s, busiest worker 22.6–23.2 % → 10.5–11.7 % of a core, whole browser 57–58 % → 34–38 % (frames and
+  drawing stop sooner too). One click every 0.5 s: no difference beyond noise (keys hardly sleep).
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

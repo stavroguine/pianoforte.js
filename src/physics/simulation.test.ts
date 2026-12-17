@@ -87,6 +87,24 @@ describe.each([['grand', grandSpec], ['upright', uprightSpec]] as const)('%s: bl
   });
 });
 
+describe.each([['grand', grandSpec, 0.6], ['upright', uprightSpec, 0.9]] as const)('%s: sleep after a click', (_id, spec, limit) => {
+  it('falls asleep once the action is still, while the string still rings', () => {
+    const sim = new Simulation(spec, factoryRegulation(spec), [64]);
+    const k = sim.key(64)!;
+    k.stroke(0.4);
+    k.release();
+    let t = 0;
+    while (!k.asleep && t < 2) {
+      sim.advanceSteps(50);
+      t += 50 * DT;
+    }
+    // The parts are still after ~0.4 s (grand) or ~0.7 s (upright); the string model rang on to ~1 s.
+    expect(t).toBeLessThan(limit);
+    expect(k.depth() * 1000).toBeLessThan(0.1);
+    expect(Math.max(...Array.from(k.dyn.qd, Math.abs))).toBeLessThan(2e-3);
+  });
+});
+
 describe('StepClock', () => {
   it('turns wall time into whole steps without drifting', () => {
     const clock = new StepClock();

@@ -3,7 +3,8 @@
  *
  * Plays E4 like a mouse click on the on-screen keyboard (mezzo-forte stroke released at once)
  * every half second, on each action, and reports the time per simulation step of a moving
- * key and the share of one core needed to simulate that key in real time. The fingerprint
+ * key, the share of one core needed to simulate that key in real time, and the computing time
+ * per stroke (which falls when keys fall asleep sooner). The fingerprint
  * (a hash of every state and the strikes) must not change when the physics is only made
  * faster: run it before and after.
  *
@@ -81,6 +82,8 @@ for (const [name, spec] of [['grand', grandSpec], ['upright', uprightSpec]] as c
   const median = us[Math.floor(us.length / 2)];
   const load = (best * (1 / DT)) / 1e4;
   const hashes = [...new Set(runs.map((r) => r.hash))];
-  console.log(`${name.padEnd(8)} ${best.toFixed(2)} µs/step (median ${median.toFixed(2)}) · one moving key in real time: ${load.toFixed(0)} % of a core · fingerprint ${hashes.join(',')}`);
+  // Computing per stroke: what sleeping keys save shows here, not in the cost per step.
+  const perStroke = Math.min(...runs.map((r) => r.ms)) / STROKES;
+  console.log(`${name.padEnd(8)} ${best.toFixed(2)} µs/step (median ${median.toFixed(2)}) · one moving key in real time: ${load.toFixed(0)} % of a core · ${perStroke.toFixed(1)} ms of computing per stroke · fingerprint ${hashes.join(',')}`);
   console.log(`         strikes: ${[...new Set(runs[0].strikes)].join(' | ')}`);
 }
