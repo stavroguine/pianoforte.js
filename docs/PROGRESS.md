@@ -211,7 +211,7 @@
   drawing stop sooner too). One click every 0.5 s: no difference beyond noise (keys hardly sleep).
 
 ### Open items
-1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
-   how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.
+1. Deployment on a home server is ready but not done: set SITE_ADDRESS (`.env`), confirm ports 80/443
+   are free (or set HTTP_PORT/HTTPS_PORT), how the code reaches the server (git remote or rsync), and install the Caddy root certificate on the clients.
 2. Roadmap (PLAN §14): historical actions, fault-diagnosis mode, grand/upright comparison, tablet/PWA,
    middle pedals, flexible shank and key, 88 keys.

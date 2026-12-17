@@ -27,7 +27,7 @@ important part to learn what it does and adjust it the way a piano technician do
 | Stack | **TypeScript + Three.js + Vite**, physics in a Web Worker |
 | Devices | **Desktop browser** (tablet, projector and PWA go on the roadmap) |
 | Learning modes | **Free exploration** + **Guided lessons** (fault diagnosis and side-by-side comparison go on the roadmap) |
-| Hosting | **myserver** (192.0.2.10), Docker Compose, served over **HTTPS** by Caddy |
+| Hosting | a **home server** on the local network, Docker Compose, served over **HTTPS** by Caddy |
 | Expert review | None available: every value and French term is cross-checked against published sources |
 | Version control | Git, initialised when implementation starts |
 
@@ -332,7 +332,7 @@ Each phase ends with something visible and tested.
 - Vite + TS + Three.js, the profile language, and a static grand action for one
   key, built from the spec.
 - Camera, picking, outline, part panel in FR/EN.
-- Dockerfile, Compose file and Caddy, deployed to myserver over HTTPS from this
+- Dockerfile, Compose file and Caddy, deployed to the home server over HTTPS from this
   first build, so HTTPS, sound and MIDI are tested in real conditions early.
 
 **Phase 2: Physics core (grand, one key)**
@@ -363,7 +363,7 @@ Each phase ends with something visible and tested.
 
 **Phase 8: Polish and release**
 - Visual design pass, performance, accessibility (keyboard navigation of the
-  parts list), user documentation, release on myserver.
+  parts list), user documentation, release on the home server.
 
 ---
 
@@ -384,27 +384,27 @@ Each phase ends with something visible and tested.
 
 ---
 
-## 12. Deployment on myserver
+## 12. Deployment on a home server
 
-- **Target**: home server *myserver* (192.0.2.10), with Docker Compose.
+- **Target**: a home server on the local network, with Docker Compose.
 - **Why HTTPS is required**: sound (AudioWorklet), Web MIDI and WebGPU only work
   on secure pages, meaning HTTPS or `localhost`. Over plain
-  `http://192.0.2.10` there would be no sound and no MIDI, and the renderer
+  `http://<server address>` there would be no sound and no MIDI, and the renderer
   would fall back to WebGL2.
 - **Files**:
   - `Dockerfile`, in two stages: Node builds the static site with Vite, then a
     Caddy image serves `dist/`.
   - `docker-compose.yml`: one `pianoforte` service, ports 80/443, and a volume
     for Caddy's data so its certificates survive restarts.
-  - `deploy/Caddyfile`: site addresses `192.0.2.10` (and `myserver` if the name
-    resolves on the network), `tls internal` (Caddy's own local certificate
+  - `deploy/Caddyfile`: site addresses from `SITE_ADDRESS` (the server's IP, and its
+    name if it resolves on the network), `tls internal` (Caddy's own local certificate
     authority), compression, long cache for hashed assets.
 - **One-time step on each client computer**: Caddy can't install its root
   certificate in the computers' trust stores from inside a container. We copy
   the root certificate out of the Caddy data volume and install it once on each
   computer that will open the app. The root certificate lasts 10 years by
   default.
-- **Update**: `docker compose up -d --build` on myserver, after the new code is there.
+- **Update**: `docker compose up -d --build` on the server, after the new code is there.
 
 ---
 
@@ -436,11 +436,11 @@ Each phase ends with something visible and tested.
 
 ## 15. Open questions
 
-1. **Ports on myserver**: does myserver already run a reverse proxy on ports 80/443
+1. **Ports on the server**: does it already run a reverse proxy on ports 80/443
    (Traefik, nginx, Nginx Proxy Manager…)? If it does, the app should sit behind
    it instead of running its own Caddy on 443.
-2. **Getting code onto myserver**: through a git remote (GitHub, Gitea…) that myserver
-   pulls from, or by copying over SSH (rsync) from this machine?
+2. **Getting code onto the server**: through a git remote (GitHub, Gitea…) that the
+   server pulls from, or by copying over SSH (rsync) from this machine?
 3. **Client computers**: which computers will open the app (each needs the
-   certificate installed once), and does the name `myserver` resolve on them, or
+   certificate installed once), and does the server's name resolve on them, or
    only the IP?

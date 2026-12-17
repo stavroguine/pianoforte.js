@@ -59,15 +59,18 @@ Code map:
 | `src/ui/`, `src/app/` | Interface components, store, controller |
 | `src/content/`, `src/lessons/` | Part catalogue, regulation texts, lessons (FR/EN) |
 
-## Deployment on myserver (Docker Compose)
+## Deployment on a server (Docker Compose)
 
 ```bash
-# on myserver, in a copy of this repository
+# on the server, in a copy of this repository
+cp .env.example .env    # then set SITE_ADDRESS to the server's address(es)
 docker compose up -d --build
 ```
 
-The site is then served at `https://192.0.2.10` (and `https://myserver` if that name
-resolves on your network). If ports 80/443 are already used by another reverse proxy:
+The site is then served at the addresses in `SITE_ADDRESS`, for example
+`https://192.0.2.10` and `https://myserver` if that name resolves on your network
+(`https://localhost` when it is not set). If ports 80/443 are already used by another
+reverse proxy, set `HTTP_PORT` and `HTTPS_PORT` too:
 
 ```bash
 HTTP_PORT=8080 HTTPS_PORT=8443 docker compose up -d --build   # → https://192.0.2.10:8443
@@ -84,7 +87,7 @@ runs in a container, it cannot install that authority on your computers. Do this
 **once per client computer** (the root certificate is valid for 10 years):
 
 ```bash
-# on myserver: copy Caddy's root certificate out of the container
+# on the server: copy Caddy's root certificate out of the container
 docker compose cp pianoforte:/data/caddy/pki/authorities/local/root.crt ./pianoforte-root.crt
 ```
 
@@ -112,3 +115,19 @@ disabled until the certificate is trusted.
 - The grand damper is simplified to a vertically guided part; there is no separate underlever.
 - French trade vocabulary follows the UCLouvain theses (Leroy 2019, Levander 2019) and
   Williams (2003); there are regional variants.
+
+## Licence
+
+This work is free. You can redistribute it and/or modify it under the terms of the
+Do What The Fuck You Want To Public License, Version 2, as published by Sam Hocevar.
+See the [LICENSE](LICENSE) file for more details.
+
+It comes without any warranty, to the extent permitted by applicable law.
+
+Dependencies keep their own licences: three.js (MIT), Fraunces and IBM Plex Mono (SIL Open
+Font License 1.1). The physical data come from the publications listed in
+[docs/sources.md](docs/sources.md), which are credited there.
+
+Steinway & Sons, Boston and Yamaha are trademarks of their owners. This project is not
+affiliated with or endorsed by them; their names only say which instruments the actions are
+modelled after.

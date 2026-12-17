@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Interactive, physically simulated piano actions (grand and upright) for teaching.",
+  "license": "WTFPL",
   "type": "module",
   "scripts": {
     "dev": "vite",

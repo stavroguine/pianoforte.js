@@ -1,13 +1,15 @@
-# Pianoforte on myserver (LAN). HTTPS is required: the sound engine (AudioWorklet),
-# Web MIDI and WebGPU only work on secure pages. Certificates come from Caddy's
+# Pianoforte over HTTPS on a local network. HTTPS is required: the sound engine
+# (AudioWorklet) and Web MIDI only work on secure pages. Certificates come from Caddy's
 # internal CA; install its root certificate once on each client (see README).
+# SITE_ADDRESS (set in .env, passed by docker-compose.yml) lists the server's addresses,
+# e.g. "https://192.0.2.10, https://myserver"; it defaults to https://localhost.
 {
 	# Uncomment to change the ports Caddy listens on inside the container.
 	# http_port 80
 	# https_port 443
 }
 
-https://192.0.2.10, https://myserver, https://localhost {
+{$SITE_ADDRESS:https://localhost} {
 	tls internal
 	root * /srv
 	encode zstd gzip
