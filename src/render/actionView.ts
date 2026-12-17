@@ -1,16 +1,19 @@
 /**
  * 3D view of one action across the simulated keyboard (C4–C5). Meshes are built
- * from the visual spec (mm, body frames) and moved every frame from the physics
- * snapshot through the same forward kinematics as the simulation.
+ * from the visual spec (mm, body frames) and moved from the physics snapshot through
+ * the same forward kinematics as the simulation.
+ *
+ * Matrices are not recomputed every frame (`matrixAutoUpdate` is off): whatever moves
+ * a node here calls `updateMatrix()` itself, and only notes whose state changed are posed.
  */
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import type { ActionSpec } from '../spec/types';
 import type { ActionVisual, DynamicLink, MaterialId, P2, VisualPrim } from '../spec/visual';
 import { Dynamics } from '../physics/dynamics';
 import { buildModel, type RegulationValues } from '../physics/model';
 import { NOTES, isBlack, snapshotStride } from '../physics/simulation';
 import { MaterialLibrary, type MaterialMode } from './materials';
-import { coilPoints, crankGeometry, isTinyPrim, primGeometry, profileGeometry } from './primitives';
+import { castsShadow, coilPoints, crankGeometry, isTinyPrim, primGeometry, profileGeometry } from './primitives';
 
 export const ACTION_PITCH = 14; // mm between the actions of adjacent notes
 /** Full piano keyboard (A0–C8), for the case, rails and static rows. */
@@ -69,6 +72,8 @@ export class ActionView {
   private far = false;
   private reg: RegulationValues;
   private readonly actionShift = new THREE.Group();
+  /** Last snapshot slice drawn for each note, to skip notes that did not move. */
+  private readonly drawn: (Float32Array | null)[] = [];
 
   constructor(
     readonly spec: ActionSpec,
@@ -78,6 +83,11 @@ export class ActionView {
     this.reg = reg;
     this.kin = new Dynamics(buildModel(spec, reg, { note: 60, black: false }));
     this.stride = snapshotStride(spec);
+    // Static nodes: updateMatrix() once so their world matrix is computed when first drawn.
+    this.group.matrixAutoUpdate = false;
+    this.group.updateMatrix();
+    this.actionShift.matrixAutoUpdate = false;
+    this.actionShift.updateMatrix();
     this.group.add(this.actionShift);
     for (const note of NOTES) this.notes.push(this.buildNote(note));
     this.buildSpanning();
@@ -88,8 +98,10 @@ export class ActionView {
   private addMesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, data: PartMeshData): THREE.Mesh {
     const mesh = new THREE.Mesh(geo, this.materials.get(data.mat));
     mesh.userData = data;
-    mesh.castShadow = true;
+    mesh.castShadow = data.prim ? castsShadow(data.prim) : data.part === 'keytop';
     mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     parent.add(mesh);
     this.meshes.push(mesh);
     return mesh;
@@ -105,10 +117,13 @@ export class ActionView {
   private buildNote(note: number): NoteNodes {
     const root = new THREE.Group();
     root.position.z = noteZ(note);
+    root.matrixAutoUpdate = false;
+    root.updateMatrix();
     this.actionShift.add(root);
     const bodies = this.spec.bodies.map((b) => {
       const g = new THREE.Group();
       g.name = b.id;
+      g.matrixAutoUpdate = false;
       root.add(g);
       for (const prim of this.visual.bodies[b.id] ?? []) {
         const mesh = this.addPrim(g, prim, note);
@@ -129,6 +144,7 @@ export class ActionView {
         new THREE.LineBasicMaterial({ color: link.kind === 'coil' ? 0x8c939a : 0x6b1f1a }),
       );
       line.userData = { part: link.part, note, mat: 'steel' } satisfies PartMeshData;
+      line.matrixAutoUpdate = false;
       root.add(line);
       return { link, line, pts };
     });
@@ -153,6 +169,8 @@ export class ActionView {
       this.addMesh(g, primGeometry(prim), { part: 'string', note, mat: 'string' });
     }
     g.position.z = noteZ(note);
+    g.matrixAutoUpdate = false;
+    g.updateMatrix();
     return g;
   }
 
@@ -179,8 +197,10 @@ export class ActionView {
       const def = this.spec.regulation.find((r) => r.id === fo.param);
       const u = (reg[fo.param] ?? def?.factory ?? 0) - (def?.baseline ?? 0);
       f.obj.position.set(f.base.x + fo.dir[0] * fo.perUnit * u, f.base.y + fo.dir[1] * fo.perUnit * u, f.base.z);
+      f.obj.updateMatrix();
     }
     this.kin.setModel(buildModel(this.spec, reg, { note: 60, black: false }));
+    this.drawn.fill(null);
   }
 
   applyPedals(sustain: number, soft: number): void {
@@ -189,27 +209,35 @@ export class ActionView {
       const v = p.pedal === 'sustain' ? sustain : soft;
       const t = p.pedal === 'sustain' ? L.sustainTravel : L.softTravel;
       p.obj.position.set(p.base.x + t[0] * 1000 * v, p.base.y + t[1] * 1000 * v, p.base.z);
+      p.obj.updateMatrix();
     }
     // Grand una corda: the whole keyboard and action shift sideways.
     this.actionShift.position.z = L.softFeature === null ? soft * this.spec.unaCordaShift * 1000 : 0;
+    this.actionShift.updateMatrix();
     for (const n of this.notes) n.root.updateMatrixWorld();
   }
 
-  /** Pose every body from a snapshot (stride = joints + string + depth per note). */
+  /** Pose the bodies of every note whose state changed (stride = joints + string + depth per note). */
   update(data: Float32Array): void {
     const kin = this.kin;
     const nb = this.spec.bodies.length;
     const dir = this.spec.landmarks.strikeDir;
     this.notes.forEach((n, i) => {
       const o = i * this.stride;
+      const slice = data.subarray(o, o + this.stride);
+      const last = this.drawn[i];
+      if (last && last.every((v, k) => v === slice[k])) return;
+      this.drawn[i] = Float32Array.from(slice);
       for (let j = 0; j < nb; j++) kin.q[j] = data[o + j];
       kin.kinematics();
       n.bodies.forEach((g, j) => {
         g.position.set(kin.px[j] * 1000, kin.py[j] * 1000, 0);
         g.rotation.z = kin.phi[j];
+        g.updateMatrix();
       });
       const s = data[o + nb] * 1000;
       n.strings.position.set(dir[0] * s, dir[1] * s, noteZ(n.note));
+      n.strings.updateMatrix();
       this.updateLinks(n);
     });
   }

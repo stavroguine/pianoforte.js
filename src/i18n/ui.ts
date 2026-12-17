@@ -96,7 +96,6 @@ export const UI = {
   provenance: { fr: 'Provenance des données', en: 'Data provenance' },
   slowRendering: { fr: 'La simulation ralentit pour suivre', en: 'The simulation is slowing down to keep up' },
   loading: { fr: 'Préparation de la mécanique…', en: 'Preparing the action…' },
-  rendererFallback: { fr: 'Rendu WebGL2 (WebGPU indisponible)', en: 'WebGL2 rendering (WebGPU unavailable)' },
   groupKey: { fr: 'Touche', en: 'Key' },
   groupWippen: { fr: 'Chevalet et échappement', en: 'Wippen and escapement' },
   groupHammer: { fr: 'Marteau', en: 'Hammer' },

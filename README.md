@@ -52,7 +52,8 @@ Code map:
 | `src/spec/` | Types of the single action description (physics + visuals) |
 | `src/actions/` | Grand and upright specs (bodies, contacts, springs, regulation, visuals, strings) |
 | `src/physics/` | Contact geometry, felt laws, multibody dynamics, key simulation, measurements, worker |
-| `src/render/` | Three.js scene (WebGPU, falls back to WebGL2), action view, materials |
+| `src/render/` | Three.js scene (WebGL2, drawn on demand), action view, materials |
+| `src/drawing/` | Side elevations of the parts for the part cards (rendered as SVG by `src/ui/partDrawing.ts`) |
 | `src/audio/` | Modal string synthesizer (AudioWorklet) and audio engine |
 | `src/ui/`, `src/app/` | Interface components, store, controller |
 | `src/content/`, `src/lessons/` | Part catalogue, regulation texts, lessons (FR/EN) |
@@ -76,7 +77,7 @@ HTTP→HTTPS redirect points to the default port 443.
 
 ### Why HTTPS, and the one-time certificate step
 
-The sound engine (AudioWorklet), the MIDI keyboard and WebGPU only work on secure
+The sound engine (AudioWorklet) and the MIDI keyboard only work on secure
 pages. Caddy creates its own certificate authority inside the container. Because it
 runs in a container, it cannot install that authority on your computers. Do this
 **once per client computer** (the root certificate is valid for 10 years):

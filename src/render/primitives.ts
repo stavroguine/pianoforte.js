@@ -1,5 +1,5 @@
 /** Builds Three.js geometry for the visual primitives (mm units, part's local frame). */
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import type { P2, VisualPrim } from '../spec/visual';
 
 export function profileGeometry(pts: readonly P2[], z0: number, z1: number, lite = false): THREE.BufferGeometry {
@@ -53,6 +53,26 @@ export function primGeometry(p: VisualPrim, spanZ?: readonly [number, number], l
       return discGeometry(p.c, p.r, z[0], z[1], lite ? 10 : 24);
     case 'rod':
       return rodGeometry(p.a, p.b, p.r, p.zc, lite ? 5 : 14);
+  }
+}
+
+/** Smallest part (mm across, in the action plane) that casts a shadow: each caster costs a draw call in the shadow pass. */
+const MIN_SHADOW_SIZE = 25;
+/** Thinnest rod (mm radius) that casts a shadow: wires and strings would only cast hairlines. */
+const MIN_SHADOW_ROD = 1.5;
+
+/** Whether a primitive is large enough for its shadow to be worth drawing. */
+export function castsShadow(p: VisualPrim): boolean {
+  switch (p.kind) {
+    case 'profile': {
+      const xs = p.pts.map((q) => q[0]);
+      const ys = p.pts.map((q) => q[1]);
+      return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= MIN_SHADOW_SIZE;
+    }
+    case 'disc':
+      return 2 * p.r >= MIN_SHADOW_SIZE;
+    case 'rod':
+      return p.r >= MIN_SHADOW_ROD && Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]) >= MIN_SHADOW_SIZE;
   }
 }
 

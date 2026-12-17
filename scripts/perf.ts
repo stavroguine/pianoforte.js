@@ -1,6 +1,6 @@
 /**
  * Dev helper: CPU and memory of the app in headless Chromium (Linux /proc), idle and
- * while playing one key every half second. Run it against a production build
+ * while playing E4 every half second. Run it against a production build
  * (`npm run build && npx vite preview`), e.g. `URL=http://localhost:4173/ npx tsx scripts/perf.ts`.
  *
  * CPU is the time used by every Chromium process, in % of one core. Headless Chromium
@@ -156,14 +156,22 @@ await cdp.send('Performance.enable');
 const { metrics } = await cdp.send('Performance.getMetrics');
 const heap = (metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0) / 2 ** 20;
 
-const keys = page.locator('.keyboard .white');
+// Keys are clicked at fixed times with raw mouse events (no actionability waits), so every
+// build gets the same number of strokes whatever its frame rate.
+// The same key every time (E4, selected at start-up): playing another key selects it, and the
+// camera then glides to it, which would measure camera moves rather than the action.
+const boxes = await Promise.all([2, 2, 2].map((i) => page.locator('.keyboard .white').nth(i).boundingBox()));
 let playThreads: Record<string, number> = {};
+let strokes = 0;
 const playing = await cpu(async () => {
   playThreads = await rendererThreads(async () => {
-    const end = performance.now() + PLAY_S * 1000;
-    for (let i = 0; performance.now() < end; i++) {
-      await keys.nth(i % 3).click();
-      await page.waitForTimeout(500);
+    const t0 = performance.now();
+    for (let i = 0; i < PLAY_S * 2; i++) {
+      const b = boxes[i % 3];
+      if (b) await page.mouse.click(b.x + b.width / 2, b.y + b.height * 0.8);
+      strokes++;
+      const next = t0 + (i + 1) * 500 - performance.now();
+      if (next > 0) await page.waitForTimeout(next);
     }
   });
 });
@@ -172,7 +180,7 @@ const memPlaying = memory();
 console.log(`url ${url} · GL ${glRenderer}`);
 console.log(`CPU idle (${IDLE_S} s):      ${fmt(idle, '%')}`);
 console.log(`  renderer threads idle: ${Object.entries(idleThreads).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)}%`).join(' · ')}`);
-console.log(`CPU playing (${PLAY_S} s):   ${fmt(playing, '%')}`);
+console.log(`CPU playing (${PLAY_S} s, ${strokes} strokes): ${fmt(playing, '%')}`);
 console.log(`  renderer threads playing: ${Object.entries(playThreads).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)}%`).join(' · ')}`);
 console.log(`Memory idle (PSS):     ${fmt(memIdle, ' MB')}`);
 console.log(`Memory after playing:  ${fmt(memPlaying, ' MB')}`);

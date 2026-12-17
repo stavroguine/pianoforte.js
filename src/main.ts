@@ -48,6 +48,9 @@ const initial: AppState = {
   load: 0,
 };
 
+/** Store fields refreshed by every physics frame (HUD readings, load): they do not change the 3D picture. */
+const FRAME_FIELDS: ReadonlySet<keyof AppState> = new Set(['live', 'load', 'lastStrike', 'strikeCount']);
+
 async function main(): Promise<void> {
   const store = new Store(initial);
   setLang(initial.lang);
@@ -130,7 +133,7 @@ async function main(): Promise<void> {
       const i = data.times.findIndex((x) => x - data.times[0] >= simT);
       const frame = data.frames.subarray(Math.max(0, i) * per, (Math.max(0, i) + 1) * per);
       view?.update(frame);
-      scene.invalidate();
+      scene.invalidateMotion();
       replayRaf = requestAnimationFrame(tick);
     };
     tick();
@@ -141,8 +144,8 @@ async function main(): Promise<void> {
     if (store.get().replay.active || !view) return;
     view.update(f.data);
     view.applyPedals(f.sustain, f.soft);
-    // Workers send frames only while something moves, so each one is worth drawing.
-    scene.invalidate();
+    // Workers send frames only while something moves.
+    scene.invalidateMotion();
     // Static rows of the other notes take the rest pose of a simulated key at rest.
     const rest = c.restPose();
     if (shell && rest) shell.buildRows(view, rest);
@@ -154,8 +157,15 @@ async function main(): Promise<void> {
   };
 
   store.select((s) => s.action, buildView);
-  // Any state change (selection, hover, view options, regulation…) may change the picture.
-  store.select((s) => s, () => scene.invalidate(), false);
+  // Any state change (selection, hover, view options, regulation…) may change the picture,
+  // except the fields every physics frame refreshes: they feed the HUD, and the frame itself
+  // already asks for a (rate-limited) redraw.
+  let shown = store.get();
+  store.select((s) => s, (s) => {
+    const prev = shown;
+    shown = s;
+    if ((Object.keys(s) as (keyof AppState)[]).some((k) => s[k] !== prev[k] && !FRAME_FIELDS.has(k))) scene.invalidate();
+  }, false);
   store.select((s) => s.ready, (ready) => loading.toggleAttribute('hidden', ready));
   store.select((s) => `${s.selectedNote}|${s.selectedPart}`, () => view?.setSelection(store.get().selectedNote, store.get().selectedPart));
   store.select((s) => s.hoverPart, (p) => view?.setHover(p));

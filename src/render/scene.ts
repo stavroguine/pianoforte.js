@@ -1,6 +1,8 @@
 /**
  * Renderer, camera, lights, controls, drafting-grid backdrop and part labels.
- * Units are millimetres. WebGPU when available, WebGL2 otherwise (automatic).
+ * Units are millimetres. Three.js's classic WebGLRenderer (WebGL2): with ~700 separate
+ * parts its per-object cost is far lower than WebGPURenderer's, whose WebGL2 fallback is
+ * what most Linux browsers would run.
  *
  * Instrument geometry is authored with x towards the player, y up and z towards the treble.
  * In a right-handed scene that puts the treble on the player's left, so everything authored
@@ -9,9 +11,13 @@
  * camera offsets and presets are in world space.
  *
  * The scene is drawn only when something changed: the camera moved (controls, damping or
- * a tween), or `invalidate()` was called (physics frame, state change, resize, labels).
+ * a tween), or `invalidate()` was called (state change, resize, labels). Physics frames call
+ * `invalidateMotion()`, drawn at most 30 times a second while the camera is still.
+ *
+ * The scene root and `world` never move, so their matrices are not recomputed every frame
+ * (which would force the whole tree to be); see ActionView for the nodes below them.
  */
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { ActionView, PartMeshData } from './actionView';
@@ -20,6 +26,10 @@ export type CameraPreset = 'side' | 'threeQuarter' | 'front' | 'close' | 'piano'
 
 /** Device pixel ratio cap: beyond 1.5 the cost grows faster than the visible gain. */
 const MAX_PIXEL_RATIO = 1.5;
+/** While only the action moves (camera still), draw at most every this many ms: 30 frames a second. */
+const MOTION_FRAME_MS = 1000 / 30;
+/** Slack for the jitter of display frames, so that every other 60 Hz frame qualifies. */
+const FRAME_SLACK_MS = 3;
 /** After start-up or a change of action, draw every frame for a while (pipelines, layout). */
 const WARMUP_MS = 1500;
 
@@ -32,7 +42,7 @@ const PRESETS: Record<CameraPreset, THREE.Vector3> = {
 };
 
 export class SceneRenderer {
-  readonly renderer: THREE.WebGPURenderer;
+  readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
@@ -48,12 +58,15 @@ export class SceneRenderer {
   private labelObjects: CSS2DObject[] = [];
   /** Frames still to draw before the loop goes quiet. */
   private framesDue = 0;
+  /** The action moved: draw at the motion frame rate. */
+  private motionDue = false;
+  private lastDraw = 0;
   private warmUntil = 0;
   /** Called before each drawn frame. */
   onFrame: (() => void) | null = null;
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGPURenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -73,6 +86,8 @@ export class SceneRenderer {
     this.scene.background = new THREE.Color(0xf2ecdf);
     this.world.scale.z = -1;
     this.world.updateMatrixWorld();
+    this.world.matrixAutoUpdate = false;
+    this.scene.matrixAutoUpdate = false;
     this.scene.add(this.world);
     this.addLights();
     this.addBackdrop();
@@ -80,7 +95,6 @@ export class SceneRenderer {
   }
 
   async init(): Promise<void> {
-    await this.renderer.init();
     this.resize();
     this.warmUntil = performance.now() + WARMUP_MS;
     this.renderer.setAnimationLoop(() => this.frame());
@@ -91,10 +105,9 @@ export class SceneRenderer {
     this.framesDue = Math.max(this.framesDue, frames);
   }
 
-  /** True when the renderer runs on the WebGPU backend (false: WebGL2 fallback). */
-  isWebGPU(): boolean {
-    const backend = (this.renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
-    return Boolean(backend?.isWebGPUBackend);
+  /** The action moved (physics or replay frame): draw soon, at most at the motion frame rate. */
+  invalidateMotion(): void {
+    this.motionDue = true;
   }
 
   private addLights(): void {
@@ -191,13 +204,19 @@ export class SceneRenderer {
     }
     // Damping keeps the camera moving after the pointer is released: update() reports it.
     const moved = this.controls.update();
-    if (!moved && !tweening && this.framesDue === 0 && performance.now() > this.warmUntil) return;
+    const now = performance.now();
+    const urgent = moved || tweening || this.framesDue > 0 || now < this.warmUntil;
+    const motion = this.motionDue && now - this.lastDraw >= MOTION_FRAME_MS - FRAME_SLACK_MS;
+    if (!urgent && !motion) return;
     this.framesDue = Math.max(0, this.framesDue - 1);
+    this.motionDue = false;
+    this.lastDraw = now;
     this.backdrop.position.z = this.camera.position.z >= this.controls.target.z ? -900 : 900;
     this.view?.setCameraZ(this.world.worldToLocal(this.scratch.copy(this.camera.position)).z);
     this.onFrame?.();
     this.renderer.render(this.scene, this.camera);
-    this.labels.render(this.scene, this.camera);
+    // The label renderer walks the whole scene (and its matrices) every call: skip it when empty.
+    if (this.labelObjects.length) this.labels.render(this.scene, this.camera);
   }
 
   /** Part under a screen position (client coordinates), or null. */

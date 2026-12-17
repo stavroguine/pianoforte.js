@@ -105,6 +105,34 @@
   thread in three.js per-object work (about 700 objects, each drawn twice per frame: shadow pass and image)
   and per-frame matrix updates. Chords remain physics-bound (~3 cores for 13 keys).
 
+### 2026-12-17 — lighter while playing (optimisation step 2, first part)
+- **Classic `WebGLRenderer` instead of `WebGPURenderer`** (deviation from PLAN §renderer). Linux
+  browsers have no WebGPU, so `WebGPURenderer` ran its WebGL2 fallback, whose per-object cost is high:
+  one frame of ~900 draw calls took ~25 ms of main-thread CPU. The classic renderer is a drop-in here
+  (standard materials only). Side effects: a single three.js core in the bundle (1,042 → 766 kB,
+  gzip 292 → 205 kB) and the scene background now shows the exact paper colour.
+- **Action motion drawn at 30 frames/s.** Physics and replay frames call `invalidateMotion()`; camera
+  moves and state changes still draw at once. Store fields refreshed by every frame (`live`, `load`,
+  `lastStrike`, `strikeCount`) no longer request a redraw.
+- **Fewer shadow casters**: only parts at least 25 mm across, no wires or strings (`castsShadow`).
+- **No per-frame matrix work** for what does not move: scene root, `world`, the action view's nodes
+  (`matrixAutoUpdate` off, `updateMatrix()` where they move); notes whose state is unchanged are skipped.
+- **Labels renderer skipped when there are no labels** (it walks the whole scene each call).
+- **Measured** (`scripts/perf.ts`, same machine and conditions as step 1; playing = E4 every 0.5 s, the
+  selected key, so the camera stays still):
+
+  | | step 1 | now |
+  |---|---|---|
+  | Frames drawn per second while playing | 47.6 | 28.3 |
+  | CPU playing (% of one core) | 231–237 | 154–157 |
+  | main thread / GPU process | 90–93 / 76 | 44–45 / 40–43 |
+  | Memory at rest (PSS) | 513–521 MB | 482–485 MB |
+
+  Playing different keys on the on-screen keyboard also moves the camera (it follows the selected
+  note), which draws at full rate: 290 → 233–245 %.
+- **Still expensive: a frame costs ~16 ms of main-thread CPU** for ~900 draw calls. Next lever: draw
+  each part of the 13 notes as one instanced batch (about 900 → 250 draws).
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

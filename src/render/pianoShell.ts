@@ -7,7 +7,7 @@
  * In close views the case and the rows on the camera's side fade out so they never
  * hide the action being studied.
  */
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ActionId } from '../spec/types';
 import type { MaterialId } from '../spec/visual';

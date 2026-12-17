@@ -1,5 +1,5 @@
 /** Physically based materials for the action parts (wood, felts, leathers, metals). */
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import type { MaterialId } from '../spec/visual';
 
 interface MaterialDef {
