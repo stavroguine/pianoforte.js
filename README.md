@@ -17,6 +17,9 @@ action blocks, strikes twice or misses notes on its own. Every number in the spe
 carries its source: see [docs/sources.md](docs/sources.md) and the
 [data sheets](docs/data-sheets/).
 
+**Try it online: <https://stavroguine.github.io/pianoforte.js/>** (a desktop browser; click
+"Enable sound" to hear it).
+
 ## Using it
 
 | | |
@@ -58,6 +61,14 @@ Code map:
 | `src/audio/` | Modal string synthesizer (AudioWorklet) and audio engine |
 | `src/ui/`, `src/app/` | Interface components, store, controller |
 | `src/content/`, `src/lessons/` | Part catalogue, regulation texts, lessons (FR/EN) |
+
+## Deployment on GitHub Pages
+
+Each push to `main` runs [.github/workflows/pages.yml](.github/workflows/pages.yml): unit
+tests, build, then publication at <https://stavroguine.github.io/pianoforte.js/>. In a fork,
+enable it once in Settings → Pages → Build and deployment → Source: "GitHub Actions". Pages
+serves over HTTPS with a real certificate, so sound and MIDI work without the certificate
+step below.
 
 ## Deployment on a server (Docker Compose)
 
