@@ -82,6 +82,29 @@
   where the hammer and damper felts meet them. The drawing is made when the card opens; it does not follow
   the regulation sliders live.
 
+### 2026-12-17 — lighter at rest (optimisation step 1)
+- **Draw only when something changes.** The scene is redrawn when the camera moves (controls, damping,
+  tweens) or on `SceneRenderer.invalidate()`: physics frames, any store change, resize, labels. Pixel ratio
+  capped at 1.5.
+- **Workers rest with the keys.** When every key is asleep and the pedals are still, a worker lets
+  simulated time run without computing (`Simulation.idle()`/`skip()`), records the unchanging frame
+  (`Recorder.recordFrame`), so clocks and replays stay aligned, and sends no frame until something changes.
+- **Measuring worker on demand.** Started for a measurement, stopped after 20 s without one.
+- **Measured** with `scripts/perf.ts` (headless Chromium on the Intel UHD GPU, production build, 1440×900):
+
+  | | before | after |
+  |---|---|---|
+  | CPU at rest (% of one core) | 192 | 12–13 |
+  | CPU playing one key every 0.5 s | 262 | 264 |
+  | Memory at rest (PSS, all Chromium processes) | 570 MB | 513–520 MB |
+
+  What is left at rest: the four workers' 16 ms timers (~4 %), and the browser frame loop that three.js keeps
+  running (~6 %, main thread and compositor).
+- **Finding for step 2.** While playing single notes, drawing costs more than the physics: main thread
+  ~95 % and GPU process ~74 % against ~66 % for the workers. A profile puts three quarters of the main
+  thread in three.js per-object work (about 700 objects, each drawn twice per frame: shadow pass and image)
+  and per-frame matrix updates. Chords remain physics-bound (~3 cores for 13 keys).
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

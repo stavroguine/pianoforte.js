@@ -110,6 +110,16 @@ export class Simulation {
     return changed;
   }
 
+  /** Nothing to compute: every key asleep and both pedals at their targets. */
+  idle(): boolean {
+    return this.sustain === this.sustainTarget && this.soft === this.softTarget && this.keys.every((k) => k.asleep);
+  }
+
+  /** Let `seconds` of simulated time pass without computing anything (meant for when idle). */
+  skip(seconds: number): void {
+    this.t += Math.max(0, Math.round(seconds / DT)) * DT;
+  }
+
   /** Advance by `seconds` of simulated time. Returns the events produced. */
   advance(seconds: number): SimEvent[] {
     const steps = Math.max(0, Math.round(seconds / DT));
@@ -181,6 +191,16 @@ export class Recorder {
     this.lastT = t;
     write(scratch);
     this.frames.set(scratch.subarray(0, this.stride), this.head * this.stride);
+    this.times[this.head] = t;
+    this.head = (this.head + 1) % this.capacity;
+    this.count = Math.min(this.capacity, this.count + 1);
+  }
+
+  /** Record a ready-made frame (exactly `stride` values), e.g. the unchanging frame of an idle simulation. */
+  recordFrame(t: number, frame: Float32Array): void {
+    if (t - this.lastT < this.interval * 0.999) return;
+    this.lastT = t;
+    this.frames.set(frame, this.head * this.stride);
     this.times[this.head] = t;
     this.head = (this.head + 1) % this.capacity;
     this.count = Math.min(this.capacity, this.count + 1);

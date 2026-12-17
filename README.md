@@ -41,6 +41,8 @@ npm test             # unit + integration tests (physics, faults, content)
 npm run e2e          # Playwright end-to-end tests (builds, then serves on :4173)
 npm run calibrate -- grand --weights    # re-regulate a simulated action (prints factory values)
 npm run build        # type-check + production build into dist/
+npx vite preview     # serve dist/ on :4173 — lighter than the dev server for everyday use
+URL=http://localhost:4173/ GPU=1 npx tsx scripts/perf.ts   # CPU and memory, idle and while playing
 ```
 
 Code map:

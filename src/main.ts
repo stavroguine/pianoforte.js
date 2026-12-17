@@ -130,6 +130,7 @@ async function main(): Promise<void> {
       const i = data.times.findIndex((x) => x - data.times[0] >= simT);
       const frame = data.frames.subarray(Math.max(0, i) * per, (Math.max(0, i) + 1) * per);
       view?.update(frame);
+      scene.invalidate();
       replayRaf = requestAnimationFrame(tick);
     };
     tick();
@@ -140,6 +141,8 @@ async function main(): Promise<void> {
     if (store.get().replay.active || !view) return;
     view.update(f.data);
     view.applyPedals(f.sustain, f.soft);
+    // Workers send frames only while something moves, so each one is worth drawing.
+    scene.invalidate();
     // Static rows of the other notes take the rest pose of a simulated key at rest.
     const rest = c.restPose();
     if (shell && rest) shell.buildRows(view, rest);
@@ -151,6 +154,8 @@ async function main(): Promise<void> {
   };
 
   store.select((s) => s.action, buildView);
+  // Any state change (selection, hover, view options, regulation…) may change the picture.
+  store.select((s) => s, () => scene.invalidate(), false);
   store.select((s) => s.ready, (ready) => loading.toggleAttribute('hidden', ready));
   store.select((s) => `${s.selectedNote}|${s.selectedPart}`, () => view?.setSelection(store.get().selectedNote, store.get().selectedPart));
   store.select((s) => s.hoverPart, (p) => view?.setHover(p));

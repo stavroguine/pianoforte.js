@@ -1,11 +1,15 @@
 /// <reference lib="webworker" />
 /**
  * Physics worker. The same script serves two roles: the live simulation (driven
- * by messages, streams frames ~60 times per second) and on-demand measurements.
+ * by messages, streams frames ~60 times per second while something moves) and
+ * on-demand measurements. When every key is asleep, simulated time still runs
+ * (so the workers' clocks and replay recordings stay aligned) but nothing is
+ * computed, and no frame is sent until something changes.
  */
 import { actionSpec } from '../actions/registry';
 import type { ActionId } from '../spec/types';
 import { measureAction, touchWeights } from './measure';
+import type { SimEvent } from './keySim';
 import type { FromWorker, KeyCommand, ProgramStep, ToWorker } from './protocol';
 import { NOTES, Recorder, Simulation, snapshotStride } from './simulation';
 
@@ -26,6 +30,12 @@ let lastWall = 0;
 let pendingStep = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let program: (ProgramStep & { t: number })[] = [];
+/** Snapshot of the simulation while idle (recorded as is); null when something moves. */
+let idleFrame: Float32Array | null = null;
+/** The last frame sent shows the simulation idle; nothing new to send until it changes. */
+let idleSent = false;
+/** A message arrived since the last frame (it may change what a frame shows). */
+let dirty = true;
 
 function post(msg: FromWorker, transfer: Transferable[] = []): void {
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -37,14 +47,17 @@ function setup(action: ActionId, reg: Record<string, number>, which: number[]): 
   sim = new Simulation(spec, reg, notes);
   const stride = snapshotStride(spec) * notes.length;
   scratch = new Float32Array(stride);
+  idleFrame = null;
   recorder = new Recorder(stride, Math.round(RECORD_SECONDS / RECORD_INTERVAL), RECORD_INTERVAL);
   post({ type: 'ready', action, stride: snapshotStride(spec), notes: [...notes] });
   lastWall = performance.now();
   if (!timer) timer = setInterval(tick, FRAME_MS);
 }
 
-function advance(s: Simulation, seconds: number) {
-  const events = [];
+/** Advance the simulation; `active` tells whether anything was actually computed. */
+function advance(s: Simulation, seconds: number): { events: SimEvent[]; active: boolean } {
+  const events: SimEvent[] = [];
+  let active = false;
   let left = seconds;
   while (left > 1e-9) {
     const chunk = Math.min(RECORD_INTERVAL, left);
@@ -52,11 +65,22 @@ function advance(s: Simulation, seconds: number) {
       const step = program.shift()!;
       applyKey(step.note, step);
     }
-    events.push(...s.advance(chunk));
-    recorder?.record(s.t, (out) => s.snapshot(out), scratch);
+    if (s.idle()) {
+      s.skip(chunk);
+      if (!idleFrame) {
+        idleFrame = new Float32Array(scratch.length);
+        s.snapshot(idleFrame);
+      }
+      recorder?.recordFrame(s.t, idleFrame);
+    } else {
+      idleFrame = null;
+      active = true;
+      events.push(...s.advance(chunk));
+      recorder?.record(s.t, (out) => s.snapshot(out), scratch);
+    }
     left -= chunk;
   }
-  return events;
+  return { events, active };
 }
 
 function tick(): void {
@@ -68,8 +92,13 @@ function tick(): void {
   want += pendingStep;
   pendingStep = 0;
   const t0 = performance.now();
-  const events = want > 0 ? advance(sim, want) : [];
+  const { events, active } = want > 0 ? advance(sim, want) : { events: [], active: false };
   const cost = (performance.now() - t0) / 1000;
+  // Nothing moved (idle, or paused) and the main thread already has this state: send nothing.
+  const still = !active && events.length === 0 && (want === 0 || sim.idle());
+  if (still && idleSent && !dirty) return;
+  idleSent = still;
+  dirty = false;
   const data = new Float32Array(snapshotStride(sim.spec) * notes.length);
   sim.snapshot(data);
   post(
@@ -140,6 +169,8 @@ function handle(msg: ToWorker): void {
 }
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
+  dirty = true;
+  idleFrame = null;
   try {
     handle(e.data);
   } catch (err) {

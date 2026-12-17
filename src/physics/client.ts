@@ -2,7 +2,7 @@
  * Main-thread side of the physics workers. The keyboard is split across several
  * live workers (notes dealt round-robin, so neighbouring notes run on different
  * cores); their frames are merged into one snapshot. A separate bench worker runs
- * the on-demand measurements.
+ * the on-demand measurements: it is started when needed and stopped after a quiet spell.
  */
 import type { ActionId } from '../spec/types';
 import type { SimEvent } from './keySim';
@@ -16,6 +16,9 @@ export interface ReplayData {
   stride: number;
 }
 
+/** The bench worker is stopped after this long without a measurement (ms). */
+const BENCH_IDLE_MS = 20_000;
+
 function workerCount(): number {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
   return Math.max(1, Math.min(4, cores - 2));
@@ -23,7 +26,8 @@ function workerCount(): number {
 
 export class PhysicsClient {
   private readonly live: Worker[] = [];
-  private readonly bench: Worker;
+  private bench: Worker | null = null;
+  private benchStop: ReturnType<typeof setTimeout> | null = null;
   private readonly owner = new Map<number, number>();
   private readonly notesOf: number[][];
   private nextId = 1;
@@ -51,8 +55,26 @@ export class PhysicsClient {
       this.live.push(worker);
     }
     this.loads = new Array(count).fill(0);
-    this.bench = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    this.bench.onmessage = (e: MessageEvent<FromWorker>) => this.handle(e.data, -1);
+  }
+
+  private benchWorker(): Worker {
+    if (this.benchStop) clearTimeout(this.benchStop);
+    this.benchStop = null;
+    if (!this.bench) {
+      this.bench = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      this.bench.onmessage = (e: MessageEvent<FromWorker>) => this.handle(e.data, -1);
+    }
+    return this.bench;
+  }
+
+  /** Stop the bench worker once no measurement has been asked for a while (it holds a whole heap). */
+  private releaseBench(): void {
+    if (this.pending.size || this.benchStop) return;
+    this.benchStop = setTimeout(() => {
+      this.bench?.terminate();
+      this.bench = null;
+      this.benchStop = null;
+    }, BENCH_IDLE_MS);
   }
 
   private handle(msg: FromWorker, from: number): void {
@@ -72,6 +94,7 @@ export class PhysicsClient {
       case 'measured':
         this.pending.get(msg.id)?.(msg.result);
         this.pending.delete(msg.id);
+        this.releaseBench();
         break;
       case 'error':
         this.onError?.(msg.message);
@@ -178,7 +201,7 @@ export class PhysicsClient {
     const id = this.nextId++;
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
-      this.bench.postMessage({ type: 'measure', id, action, reg, weights } satisfies ToWorker);
+      this.benchWorker().postMessage({ type: 'measure', id, action, reg, weights } satisfies ToWorker);
     });
   }
 }

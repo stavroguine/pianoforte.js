@@ -36,6 +36,21 @@ describe('Simulation', () => {
     expect(sim.sustain).toBe(0);
   });
 
+  it('is idle only when every key sleeps and the pedals are still, and can skip time then', () => {
+    const fresh = new Simulation(grandSpec, factoryRegulation(grandSpec));
+    expect(fresh.idle()).toBe(true);
+    const t0 = fresh.t;
+    fresh.skip(0.0105);
+    expect(fresh.t - t0).toBeCloseTo(0.0105, 9);
+    fresh.key(62)!.stroke(0.3);
+    expect(fresh.idle()).toBe(false);
+    fresh.key(62)!.release();
+    for (let i = 0; i < 40 && !fresh.idle(); i++) fresh.advance(0.05);
+    expect(fresh.idle()).toBe(true);
+    fresh.setPedal('soft', 1);
+    expect(fresh.idle()).toBe(false);
+  });
+
   it('writes snapshots with the documented stride', () => {
     const stride = snapshotStride(grandSpec);
     const out = new Float32Array(stride * 13);
@@ -83,5 +98,14 @@ describe('Recorder', () => {
     expect(r.export().times).toHaveLength(3);
     r.clear();
     expect(r.export().times).toHaveLength(0);
+  });
+
+  it('records ready-made frames on the same interval', () => {
+    const r = new Recorder(2, 3, 0.1);
+    const frame = new Float32Array([7, 8]);
+    for (let i = 0; i < 10; i++) r.recordFrame(i * 0.05, frame);
+    const { frames, times } = r.export();
+    expect(Array.from(times).map((t) => Math.round(t * 100))).toEqual([20, 30, 40]);
+    expect(Array.from(frames)).toEqual([7, 8, 7, 8, 7, 8]);
   });
 });

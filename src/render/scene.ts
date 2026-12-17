@@ -7,6 +7,9 @@
  * sits under `world`, a reflection z → −z: in world space the treble is at −z, on the right of
  * a player facing the keyboard. Points handed to the camera (targets) are authored points;
  * camera offsets and presets are in world space.
+ *
+ * The scene is drawn only when something changed: the camera moved (controls, damping or
+ * a tween), or `invalidate()` was called (physics frame, state change, resize, labels).
  */
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -14,6 +17,11 @@ import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer
 import type { ActionView, PartMeshData } from './actionView';
 
 export type CameraPreset = 'side' | 'threeQuarter' | 'front' | 'close' | 'piano';
+
+/** Device pixel ratio cap: beyond 1.5 the cost grows faster than the visible gain. */
+const MAX_PIXEL_RATIO = 1.5;
+/** After start-up or a change of action, draw every frame for a while (pipelines, layout). */
+const WARMUP_MS = 1500;
 
 const PRESETS: Record<CameraPreset, THREE.Vector3> = {
   side: new THREE.Vector3(0, 30, 1450),
@@ -38,11 +46,15 @@ export class SceneRenderer {
   private readonly pointer = new THREE.Vector2();
   private tween: { from: THREE.Vector3; to: THREE.Vector3; tFrom: THREE.Vector3; tTo: THREE.Vector3; start: number; dur: number } | null = null;
   private labelObjects: CSS2DObject[] = [];
+  /** Frames still to draw before the loop goes quiet. */
+  private framesDue = 0;
+  private warmUntil = 0;
+  /** Called before each drawn frame. */
   onFrame: (() => void) | null = null;
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGPURenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(this.renderer.domElement);
@@ -70,7 +82,13 @@ export class SceneRenderer {
   async init(): Promise<void> {
     await this.renderer.init();
     this.resize();
+    this.warmUntil = performance.now() + WARMUP_MS;
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** Ask for the scene to be drawn again (a couple of frames, so late updates are caught). */
+  invalidate(frames = 2): void {
+    this.framesDue = Math.max(this.framesDue, frames);
   }
 
   /** True when the renderer runs on the WebGPU backend (false: WebGL2 fallback). */
@@ -127,6 +145,7 @@ export class SceneRenderer {
     if (this.view) this.world.remove(this.view.group);
     this.view = view;
     this.world.add(view.group);
+    this.warmUntil = performance.now() + WARMUP_MS;
   }
 
   /** World position of a point authored in instrument coordinates. */
@@ -141,6 +160,7 @@ export class SceneRenderer {
     this.labels.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.invalidate();
   }
 
   /**
@@ -161,6 +181,7 @@ export class SceneRenderer {
   }
 
   private frame(): void {
+    const tweening = this.tween !== null;
     if (this.tween) {
       const t = Math.min(1, (performance.now() - this.tween.start) / this.tween.dur);
       const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
@@ -168,7 +189,10 @@ export class SceneRenderer {
       this.controls.target.lerpVectors(this.tween.tFrom, this.tween.tTo, e);
       if (t >= 1) this.tween = null;
     }
-    this.controls.update();
+    // Damping keeps the camera moving after the pointer is released: update() reports it.
+    const moved = this.controls.update();
+    if (!moved && !tweening && this.framesDue === 0 && performance.now() > this.warmUntil) return;
+    this.framesDue = Math.max(0, this.framesDue - 1);
     this.backdrop.position.z = this.camera.position.z >= this.controls.target.z ? -900 : 900;
     this.view?.setCameraZ(this.world.worldToLocal(this.scratch.copy(this.camera.position)).z);
     this.onFrame?.();
@@ -204,5 +228,6 @@ export class SceneRenderer {
       object.add(obj);
       return obj;
     });
+    this.invalidate();
   }
 }
