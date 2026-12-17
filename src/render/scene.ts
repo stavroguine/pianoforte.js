@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import type { ActionView, PartMeshData } from './actionView';
+import { PROXY_LAYER } from './partBatches';
 
 export type CameraPreset = 'side' | 'threeQuarter' | 'front' | 'close' | 'piano';
 
@@ -52,6 +53,7 @@ export class SceneRenderer {
   private readonly backdrop = new THREE.Group();
   private readonly scratch = new THREE.Vector3();
   private view: ActionView | null = null;
+  /** Tests the part meshes' own layer too: the camera draws their batches instead. */
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private tween: { from: THREE.Vector3; to: THREE.Vector3; tFrom: THREE.Vector3; tTo: THREE.Vector3; start: number; dur: number } | null = null;
@@ -66,6 +68,7 @@ export class SceneRenderer {
   onFrame: (() => void) | null = null;
 
   constructor(private readonly host: HTMLElement) {
+    this.raycaster.layers.enable(PROXY_LAYER);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
     this.renderer.shadowMap.enabled = true;

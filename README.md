@@ -42,7 +42,7 @@ npm run e2e          # Playwright end-to-end tests (builds, then serves on :4173
 npm run calibrate -- grand --weights    # re-regulate a simulated action (prints factory values)
 npm run build        # type-check + production build into dist/
 npx vite preview     # serve dist/ on :4173 — lighter than the dev server for everyday use
-URL=http://localhost:4173/ GPU=1 npx tsx scripts/perf.ts   # CPU and memory, idle and while playing
+URL=http://localhost:4173/ GPU=1 npx tsx scripts/perf.ts   # CPU, memory and draw calls, idle and while playing
 ```
 
 Code map:
@@ -52,7 +52,7 @@ Code map:
 | `src/spec/` | Types of the single action description (physics + visuals) |
 | `src/actions/` | Grand and upright specs (bodies, contacts, springs, regulation, visuals, strings) |
 | `src/physics/` | Contact geometry, felt laws, multibody dynamics, key simulation, measurements, worker |
-| `src/render/` | Three.js scene (WebGL2, drawn on demand), action view, materials |
+| `src/render/` | Three.js scene (WebGL2, drawn on demand), action view, parts drawn in batches, materials |
 | `src/drawing/` | Side elevations of the parts for the part cards (rendered as SVG by `src/ui/partDrawing.ts`) |
 | `src/audio/` | Modal string synthesizer (AudioWorklet) and audio engine |
 | `src/ui/`, `src/app/` | Interface components, store, controller |

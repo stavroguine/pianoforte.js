@@ -5,6 +5,10 @@
  *
  * Matrices are not recomputed every frame (`matrixAutoUpdate` is off): whatever moves
  * a node here calls `updateMatrix()` itself, and only notes whose state changed are posed.
+ *
+ * The part meshes are not drawn themselves: PartBatches draws them a material at a time,
+ * so whatever moves a mesh also passes it to `batches.sync()`. The springs and straps of
+ * every note are one set of line segments.
  */
 import * as THREE from 'three';
 import type { ActionSpec } from '../spec/types';
@@ -13,6 +17,7 @@ import { Dynamics } from '../physics/dynamics';
 import { buildModel, type RegulationValues } from '../physics/model';
 import { NOTES, isBlack, snapshotStride } from '../physics/simulation';
 import { MaterialLibrary, type MaterialMode } from './materials';
+import { PartBatches, type PartLook } from './partBatches';
 import { castsShadow, coilPoints, crankGeometry, isTinyPrim, primGeometry, profileGeometry } from './primitives';
 
 export const ACTION_PITCH = 14; // mm between the actions of adjacent notes
@@ -49,8 +54,14 @@ interface NoteNodes {
   root: THREE.Group;
   bodies: THREE.Group[];
   strings: THREE.Group;
-  links: { link: DynamicLink; line: THREE.Line; pts: THREE.Vector3[] }[];
+  /** Every mesh of the note (bodies, key top, per-note parts, strings). */
+  meshes: THREE.Mesh[];
+  links: { link: DynamicLink; pts: THREE.Vector3[] }[];
+  /** First float of the note's segments in the shared link-line positions. */
+  linkStart: number;
 }
+
+const LINK_COLORS: Record<DynamicLink['kind'], number> = { coil: 0x8c939a, strap: 0x6b1f1a };
 
 export class ActionView {
   readonly group = new THREE.Group();
@@ -74,6 +85,10 @@ export class ActionView {
   private readonly actionShift = new THREE.Group();
   /** Last snapshot slice drawn for each note, to skip notes that did not move. */
   private readonly drawn: (Float32Array | null)[] = [];
+  private readonly batches: PartBatches;
+  private readonly linkLines: THREE.LineSegments;
+  private readonly linkA = new THREE.Vector3();
+  private readonly linkB = new THREE.Vector3();
 
   constructor(
     readonly spec: ActionSpec,
@@ -91,6 +106,9 @@ export class ActionView {
     this.group.add(this.actionShift);
     for (const note of NOTES) this.notes.push(this.buildNote(note));
     this.buildSpanning();
+    // The keyboard-wide rails (note -1) are few and switch between two lengths: drawn as they are.
+    this.batches = new PartBatches(this.group, this.notes.flatMap((n) => n.meshes), this.materials);
+    this.linkLines = this.buildLinkLines();
     this.applyRegulation(reg);
     this.refreshMaterials();
   }
@@ -98,6 +116,7 @@ export class ActionView {
   private addMesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, data: PartMeshData): THREE.Mesh {
     const mesh = new THREE.Mesh(geo, this.materials.get(data.mat));
     mesh.userData = data;
+    // Read by PartBatches too: casters and the rest go into separate batches.
     mesh.castShadow = data.prim ? castsShadow(data.prim) : data.part === 'keytop';
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
@@ -115,6 +134,7 @@ export class ActionView {
   }
 
   private buildNote(note: number): NoteNodes {
+    const first = this.meshes.length;
     const root = new THREE.Group();
     root.position.z = noteZ(note);
     root.matrixAutoUpdate = false;
@@ -137,18 +157,35 @@ export class ActionView {
     for (const prim of this.visual.perNote) this.addPrim(root, prim, note);
     const strings = this.buildStrings(note);
     this.group.add(strings);
-    const links = this.visual.links.map((link) => {
-      const pts = Array.from({ length: link.kind === 'coil' ? 40 : 2 }, () => new THREE.Vector3());
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: link.kind === 'coil' ? 0x8c939a : 0x6b1f1a }),
-      );
-      line.userData = { part: link.part, note, mat: 'steel' } satisfies PartMeshData;
-      line.matrixAutoUpdate = false;
-      root.add(line);
-      return { link, line, pts };
-    });
-    return { note, root, bodies, strings, links };
+    const links = this.visual.links.map((link) => ({
+      link,
+      pts: Array.from({ length: link.kind === 'coil' ? 40 : 2 }, () => new THREE.Vector3()),
+    }));
+    return { note, root, bodies, strings, meshes: this.meshes.slice(first), links, linkStart: 0 };
+  }
+
+  /** The springs and straps of every note as one set of segments (under actionShift, like the notes). */
+  private buildLinkLines(): THREE.LineSegments {
+    const vertices = this.notes.reduce((s, n) => s + n.links.reduce((t, l) => t + 2 * (l.pts.length - 1), 0), 0);
+    const colors = new Float32Array(vertices * 3);
+    const c = new THREE.Color();
+    let k = 0;
+    for (const n of this.notes) {
+      n.linkStart = k * 3;
+      for (const l of n.links) {
+        c.set(LINK_COLORS[l.link.kind]);
+        for (let i = 0; i < 2 * (l.pts.length - 1); i++) c.toArray(colors, 3 * k++);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true }));
+    lines.frustumCulled = false;
+    lines.matrixAutoUpdate = false;
+    lines.updateMatrix();
+    this.actionShift.add(lines);
+    return lines;
   }
 
   private addKeytop(keyGroup: THREE.Group, note: number): void {
@@ -199,6 +236,7 @@ export class ActionView {
       f.obj.position.set(f.base.x + fo.dir[0] * fo.perUnit * u, f.base.y + fo.dir[1] * fo.perUnit * u, f.base.z);
       f.obj.updateMatrix();
     }
+    this.batches.sync(this.followers.map((f) => f.obj));
     this.kin.setModel(buildModel(this.spec, reg, { note: 60, black: false }));
     this.drawn.fill(null);
   }
@@ -210,11 +248,16 @@ export class ActionView {
       const t = p.pedal === 'sustain' ? L.sustainTravel : L.softTravel;
       p.obj.position.set(p.base.x + t[0] * 1000 * v, p.base.y + t[1] * 1000 * v, p.base.z);
       p.obj.updateMatrix();
+      this.batches.sync([p.obj]);
     }
     // Grand una corda: the whole keyboard and action shift sideways.
-    this.actionShift.position.z = L.softFeature === null ? soft * this.spec.unaCordaShift * 1000 : 0;
+    const shift = L.softFeature === null ? soft * this.spec.unaCordaShift * 1000 : 0;
+    if (shift === this.actionShift.position.z) return;
+    this.actionShift.position.z = shift;
     this.actionShift.updateMatrix();
     for (const n of this.notes) n.root.updateMatrixWorld();
+    // Batched instances are placed relative to the whole view, so the shift moves them all.
+    this.batches.sync(this.meshes);
   }
 
   /** Pose the bodies of every note whose state changed (stride = joints + string + depth per note). */
@@ -238,6 +281,7 @@ export class ActionView {
       const s = data[o + nb] * 1000;
       n.strings.position.set(dir[0] * s, dir[1] * s, noteZ(n.note));
       n.strings.updateMatrix();
+      this.batches.sync(n.meshes);
       this.updateLinks(n);
     });
   }
@@ -251,11 +295,19 @@ export class ActionView {
     out.set(end.p[0], end.p[1], z).applyMatrix4(g.matrix);
   }
 
+  /** Rewrite a note's springs and straps in the shared segments (body matrices must be current). */
   private updateLinks(n: NoteNodes): void {
+    const pos = this.linkLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const out = pos.array as Float32Array;
+    const z = noteZ(n.note);
+    const { linkA: a, linkB: b } = this;
+    let k = n.linkStart;
+    const put = (p: THREE.Vector3): void => {
+      out[k++] = p.x;
+      out[k++] = p.y;
+      out[k++] = p.z + z;
+    };
     for (const l of n.links) {
-      for (const g of n.bodies) g.updateMatrix();
-      const a = new THREE.Vector3();
-      const b = new THREE.Vector3();
       this.linkPoint(l.link.a, n, a, l.link.z);
       this.linkPoint(l.link.b, n, b, l.link.z);
       if (l.link.kind === 'coil') coilPoints(a, b, 7, 1.4, l.pts);
@@ -263,8 +315,12 @@ export class ActionView {
         l.pts[0].copy(a);
         l.pts[1].copy(b);
       }
-      l.line.geometry.setFromPoints(l.pts);
+      for (let i = 0; i < l.pts.length - 1; i++) {
+        put(l.pts[i]);
+        put(l.pts[i + 1]);
+      }
     }
+    pos.needsUpdate = true;
   }
 
   /** One label anchor per part of a note: the part's first mesh centre, in its parent frame. */
@@ -357,10 +413,15 @@ export class ActionView {
     this.refreshMaterials();
   }
 
+  /**
+   * Give every mesh its material for the current selection, hover and view mode, and draw it
+   * accordingly: highlighted parts by their own mesh, the others in their batch.
+   */
   private refreshMaterials(): void {
     for (const m of this.meshes) {
       const d = m.userData as PartMeshData;
       const sameNote = d.note === this.selectedNote || d.note === -1;
+      let look: PartLook = 'own';
       if (d.part === this.selectedPart && sameNote) m.material = this.materials.highlight(d.mat, 'selected');
       else if (d.part === this.hoverPart && sameNote) m.material = this.materials.highlight(d.mat, 'hover');
       else {
@@ -369,7 +430,9 @@ export class ActionView {
         if (this.xray && d.part !== this.selectedPart) mode = 'xray';
         else if (this.focusMode && !this.far && inFront) mode = 'xray';
         m.material = this.materials.get(d.mat, mode);
+        look = mode === 'xray' ? 'xray' : 'normal';
       }
+      this.batches.setLook(m, look);
     }
   }
 
@@ -388,7 +451,9 @@ export class ActionView {
 
   dispose(): void {
     for (const m of this.meshes) m.geometry.dispose();
-    for (const n of this.notes) for (const l of n.links) l.line.geometry.dispose();
+    this.batches.dispose();
+    this.linkLines.geometry.dispose();
+    (this.linkLines.material as THREE.Material).dispose();
     this.materials.dispose();
     this.group.removeFromParent();
   }

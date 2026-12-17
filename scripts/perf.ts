@@ -7,6 +7,7 @@
  * renders with SwiftShader (on the CPU), so the GPU process share is much larger than on
  * a machine with a real GPU; compare runs with each other, not with a desktop browser.
  * Memory is PSS (shared pages split between the processes that map them).
+ * Draw calls are counted by wrapping the WebGL draw functions (a multi-draw counts as one).
  */
 import { chromium } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -137,6 +138,26 @@ const browser = await chromium.launch(gpu
   : { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+// Count WebGL draw calls, and the animation frames that drew something. A string, so that the
+// bundler's helpers do not leak into the page.
+await page.addInitScript(`(() => {
+  const w = window;
+  w.__draws = 0; w.__drawnFrames = 0;
+  let last = 0;
+  const tick = () => { if (w.__draws !== last) { w.__drawnFrames++; last = w.__draws; } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  const wrap = (o, names) => { for (const n of names) { const f = o[n]; if (typeof f !== 'function') continue;
+    o[n] = function (...a) { w.__draws++; return f.apply(this, a); }; } };
+  const P = WebGL2RenderingContext.prototype;
+  wrap(P, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']);
+  const getExt = P.getExtension;
+  P.getExtension = function (name) {
+    const e = getExt.call(this, name);
+    if (e && name === 'WEBGL_multi_draw' && !e.__wrapped) { e.__wrapped = true;
+      wrap(e, ['multiDrawArraysWEBGL', 'multiDrawElementsWEBGL', 'multiDrawArraysInstancedWEBGL', 'multiDrawElementsInstancedWEBGL']); }
+    return e;
+  };
+})()`);
 await page.goto(url);
 await page.waitForSelector('.loading[hidden]', { state: 'attached', timeout: 60_000 });
 await page.waitForTimeout(3000);
@@ -161,6 +182,8 @@ const heap = (metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0) / 2 
 // The same key every time (E4, selected at start-up): playing another key selects it, and the
 // camera then glides to it, which would measure camera moves rather than the action.
 const boxes = await Promise.all([2, 2, 2].map((i) => page.locator('.keyboard .white').nth(i).boundingBox()));
+const drawCounts = (): Promise<[number, number]> => page.evaluate('[window.__draws, window.__drawnFrames]') as Promise<[number, number]>;
+const [draws0, frames0] = await drawCounts();
 let playThreads: Record<string, number> = {};
 let strokes = 0;
 const playing = await cpu(async () => {
@@ -176,12 +199,15 @@ const playing = await cpu(async () => {
   });
 });
 const memPlaying = memory();
+const [draws1, frames1] = await drawCounts();
+const drawnFrames = frames1 - frames0;
 
 console.log(`url ${url} · GL ${glRenderer}`);
 console.log(`CPU idle (${IDLE_S} s):      ${fmt(idle, '%')}`);
 console.log(`  renderer threads idle: ${Object.entries(idleThreads).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)}%`).join(' · ')}`);
 console.log(`CPU playing (${PLAY_S} s, ${strokes} strokes): ${fmt(playing, '%')}`);
 console.log(`  renderer threads playing: ${Object.entries(playThreads).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)}%`).join(' · ')}`);
+console.log(`  frames drawn: ${(drawnFrames / PLAY_S).toFixed(1)}/s · draw calls per frame: ${drawnFrames ? ((draws1 - draws0) / drawnFrames).toFixed(0) : '-'}`);
 console.log(`Memory idle (PSS):     ${fmt(memIdle, ' MB')}`);
 console.log(`Memory after playing:  ${fmt(memPlaying, ' MB')}`);
 console.log(`Main-thread JS heap:   ${heap.toFixed(1)} MB`);

@@ -40,7 +40,18 @@ export class MaterialLibrary {
   private readonly cache = new Map<string, THREE.MeshStandardMaterial>();
 
   get(id: MaterialId, mode: MaterialMode = 'normal'): THREE.MeshStandardMaterial {
-    const key = `${id}:${mode}`;
+    return this.cached(`${id}:${mode}`, id, mode);
+  }
+
+  /**
+   * The same materials for batched meshes, as separate objects: a material drawn both by a
+   * batch and by a plain mesh would switch shader programs at every draw.
+   */
+  batched(id: MaterialId, mode: 'normal' | 'xray'): THREE.MeshStandardMaterial {
+    return this.cached(`${id}:${mode}:batch`, id, mode);
+  }
+
+  private cached(key: string, id: MaterialId, mode: MaterialMode): THREE.MeshStandardMaterial {
     let m = this.cache.get(key);
     if (!m) {
       const d = DEFS[id];

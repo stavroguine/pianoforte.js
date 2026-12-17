@@ -133,6 +133,36 @@
 - **Still expensive: a frame costs ~16 ms of main-thread CPU** for ~900 draw calls. Next lever: draw
   each part of the 13 notes as one instanced batch (about 900 → 250 draws).
 
+### 2026-12-17 — parts drawn in batches (optimisation step 2, second part)
+- **`PartBatches` (`src/render/partBatches.ts`)**: the 13 simulated notes' parts are drawn by
+  three.js `BatchedMesh`es, one per material × shadow casting × look (opaque or x-ray), each one
+  draw call. The part meshes stay in the scene graph for picking, labels and the per-part logic, on a
+  layer the camera does not draw (`PROXY_LAYER`, which the picker tests); whatever moves a mesh passes
+  it to `sync()`, which copies its placement into its instances. A highlighted (selected or hovered)
+  part is drawn by its own mesh; batches with nothing to show are hidden. Batches have their own
+  material objects (`MaterialLibrary.batched`): one material drawn by both a batch and a plain mesh
+  would switch shader programs at every draw. The keyboard-wide rails stay plain meshes.
+- **Springs and straps** of all notes are one `LineSegments` with vertex colours (was one line per
+  link and note).
+- **Draw calls per frame: ~900 → 84.** Screenshots of both builds in the same states (default view,
+  highlighted part, x-ray, whole piano, upright, both pedals down) differ by at most 33 pixels;
+  clicking the same 8 points of the 3D view selects the same parts.
+- **Measured** (`scripts/perf.ts`, which now also counts WebGL draw calls; same machine; three to four
+  alternating runs each, as run-to-run noise is ~10 %):
+
+  | | first part | now |
+  |---|---|---|
+  | Draw calls per frame | ~900 | 84 |
+  | CPU playing (% of one core) | 126–133 | 102–112 |
+  | main thread / GPU process | 34–37 / 31–35 | 22–27 / 23–27 |
+  | Memory at rest (PSS) | ~486 MB | ~485 MB |
+
+  These baseline figures are lower than the first part's table: today's runs were quieter.
+- **What is left on the main thread**: a profile while playing shows it ~83 % idle; 3D drawing is now
+  a small share. The largest remaining items are the live readings panel, rebuilt as DOM on every
+  physics frame, and `num()`, which builds a number formatter at each call. The physics workers
+  (~40 % of one core while playing) are now the largest cost.
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.
