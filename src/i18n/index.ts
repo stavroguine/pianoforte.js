@@ -38,8 +38,18 @@ export function t(key: UiKey, vars?: Record<string, string | number>): string {
   return s;
 }
 
+const formats = new Map<string, Intl.NumberFormat>();
+
 /** Format a number with the language's decimal separator. */
 export function num(value: number, digits = 1): string {
   if (!Number.isFinite(value)) return '—';
-  return value.toLocaleString(current === 'fr' ? 'fr-FR' : 'en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  // One formatter per language and digit count: building one (as toLocaleString does) at every
+  // call was the costliest script of the live readings.
+  const key = `${current}:${digits}`;
+  let f = formats.get(key);
+  if (!f) {
+    f = new Intl.NumberFormat(current === 'fr' ? 'fr-FR' : 'en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    formats.set(key, f);
+  }
+  return f.format(value);
 }

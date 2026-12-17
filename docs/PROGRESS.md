@@ -163,6 +163,19 @@
   physics frame, and `num()`, which builds a number formatter at each call. The physics workers
   (~40 % of one core while playing) are now the largest cost.
 
+### 2026-12-17 — lighter live readings (optimisation step 2, small fixes)
+- **HUD built once, updated in place**: it was rebuilt as DOM on every display frame while anything
+  moved (and its store subscription fired on every store change). Now only texts that changed are
+  written, and only when the readings, the strike, the language or the selected note change.
+- **`num()` keeps one `Intl.NumberFormat` per language and digit count** instead of building one at
+  every call (same output; covered by a new test).
+- **Sidebar refresh key**: "key pressed" is now a boolean (`keyDepth && …` gave `0` or `false` at rest,
+  two different keys, so the gauges and table could be rebuilt for nothing).
+- **Measured** with a main-thread CPU profile while playing E4 every 0.5 s (two runs each): main thread
+  busy 15.3–15.5 % → 12.1–12.6 % of the time (script 7.7–7.9 → 6.2–6.4 %, style/layout/GPU calls
+  7.3–7.5 → 5.8–6.1 %). Whole-browser CPU did not move beyond the run-to-run noise, which the
+  physics worker dominates (38–46 % of one core).
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

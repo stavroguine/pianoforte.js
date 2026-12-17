@@ -84,7 +84,8 @@ export function mountSidebar(el: HTMLElement, c: Controller, extras: { chart: HT
   };
   c.store.select((s) => [s.mode, s.selectedPart, s.action, s.level, s.lang, s.lesson?.id, s.lesson?.step, s.ready].join('|'), draw);
   // Live refresh of gauges, measurement table and lesson tasks without rebuilding sliders.
-  c.store.select((s) => [s.measured, s.measuring, s.live?.keyDepth && s.live.keyDepth > 0.05, s.sustain, s.soft, s.strikeCount].join('|'), () => refresh(el, c));
+  // (Key pressed as a boolean: `keyDepth && …` gave 0 or false at rest, two different keys.)
+  c.store.select((s) => [s.measured, s.measuring, Boolean(s.live && s.live.keyDepth > 0.05), s.sustain, s.soft, s.strikeCount].join('|'), () => refresh(el, c));
 }
 
 function refresh(el: HTMLElement, c: Controller): void {
