@@ -11,16 +11,20 @@ import type { ActionId } from '../spec/types';
 import { measureAction, touchWeights } from './measure';
 import type { SimEvent } from './keySim';
 import type { FromWorker, KeyCommand, ProgramStep, ToWorker } from './protocol';
-import { NOTES, Recorder, Simulation, snapshotStride } from './simulation';
+import { DT } from './keySim';
+import { NOTES, Recorder, Simulation, StepClock, snapshotStride } from './simulation';
 
 let notes: number[] = [...NOTES];
 
 const FRAME_MS = 16;
 const MAX_CHUNK = 0.05;
 const RECORD_INTERVAL = 2.5e-4;
+/** Steps advanced between two recorded frames (13 × 20 µs: at least the record interval). */
+const CHUNK_STEPS = Math.ceil(RECORD_INTERVAL / DT);
 const RECORD_SECONDS = 2;
 
 let sim: Simulation | null = null;
+let clock = new StepClock();
 let recorder: Recorder | null = null;
 let scratch = new Float32Array(0);
 let timeScale = 1;
@@ -45,6 +49,7 @@ function setup(action: ActionId, reg: Record<string, number>, which: number[]): 
   const spec = actionSpec(action);
   notes = which;
   sim = new Simulation(spec, reg, notes);
+  clock = new StepClock();
   const stride = snapshotStride(spec) * notes.length;
   scratch = new Float32Array(stride);
   idleFrame = null;
@@ -54,19 +59,22 @@ function setup(action: ActionId, reg: Record<string, number>, which: number[]): 
   if (!timer) timer = setInterval(tick, FRAME_MS);
 }
 
-/** Advance the simulation; `active` tells whether anything was actually computed. */
+/**
+ * Advance the simulation by `seconds` (in whole steps: the clock carries the rest to the next
+ * tick); `active` tells whether anything was actually computed.
+ */
 function advance(s: Simulation, seconds: number): { events: SimEvent[]; active: boolean } {
   const events: SimEvent[] = [];
   let active = false;
-  let left = seconds;
-  while (left > 1e-9) {
-    const chunk = Math.min(RECORD_INTERVAL, left);
+  let left = clock.steps(seconds);
+  while (left > 0) {
+    const chunk = Math.min(CHUNK_STEPS, left);
     while (program.length && program[0].t <= s.t) {
       const step = program.shift()!;
       applyKey(step.note, step);
     }
     if (s.idle()) {
-      s.skip(chunk);
+      s.skipSteps(chunk);
       if (!idleFrame) {
         idleFrame = new Float32Array(scratch.length);
         s.snapshot(idleFrame);
@@ -75,7 +83,7 @@ function advance(s: Simulation, seconds: number): { events: SimEvent[]; active: 
     } else {
       idleFrame = null;
       active = true;
-      events.push(...s.advance(chunk));
+      events.push(...s.advanceSteps(chunk));
       recorder?.record(s.t, (out) => s.snapshot(out), scratch);
     }
     left -= chunk;

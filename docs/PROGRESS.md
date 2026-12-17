@@ -176,6 +176,27 @@
   7.3–7.5 → 5.8–6.1 %). Whole-browser CPU did not move beyond the run-to-run noise, which the
   physics worker dominates (38–46 % of one core).
 
+### 2026-12-17 — physics (optimisation step 3, first part)
+- **What one key costs.** `scripts/physics-bench.ts` plays E4 like a mouse click every 0.5 s on each
+  action: 3.4–3.6 µs per 20 µs step (grand), 3.0–3.2 µs (upright), i.e. 15–18 % of one core for one
+  moving key, measured continuously. It also prints a fingerprint (hash of every state and strike):
+  optimisations must leave it unchanged (it differs between JavaScript engines: compare like with like).
+- **Why the app shows ~40 %** for the worker of a moving key: the worker computes in bursts (~6 ms
+  every 16 ms) and this laptop's power management (intel_pstate, powersave) runs such bursts at a
+  lower clock. The same code paced like the worker costs 7.6–8.5 µs per step against 3.7 µs run
+  continuously; neither the build (Vite or esbuild), Chrome, nor the worker's loop explains it (each
+  checked). So the CPU share of the physics drops less than its work when the work is cut.
+- **Bug fixed: the live simulation ran 4 % fast.** Each 250 µs chunk was rounded to 13 steps of 20 µs
+  (260 µs). The worker now turns wall time into whole steps with `StepClock`, carrying the remainder,
+  and advances in chunks of 13 steps (`Simulation.advanceSteps` / `skipSteps`).
+- **Friction cap without a solve when it cannot bind**: w = gᵀM⁻¹g is bounded by
+  (Σ|gᵢ|√(M⁻¹)ᵢᵢ)²; when the friction force is under half the cap that bound gives, the solve is
+  skipped (56 % of the calls on the grand, 94 % on the upright). Same fingerprints; upright ~6 % faster.
+- **Tried and dropped** (no measurable gain): computing only the lower half of the mass matrix,
+  placing frame-fixed contact sides once.
+- **Measured, not done**: skipping contacts that cannot touch (a bound on how fast the gap closes)
+  would save at most ~20 % of the work (estimated by checking non-touching contacts every 10th step).
+
 ### Open items
 1. Deployment on myserver is ready but not done: confirm ports 80/443 are free (or set HTTP_PORT/HTTPS_PORT),
    how the code reaches myserver (git remote or rsync), and install the Caddy root certificate on the clients.

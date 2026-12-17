@@ -117,12 +117,19 @@ export class Simulation {
 
   /** Let `seconds` of simulated time pass without computing anything (meant for when idle). */
   skip(seconds: number): void {
-    this.t += Math.max(0, Math.round(seconds / DT)) * DT;
+    this.skipSteps(Math.round(seconds / DT));
   }
 
-  /** Advance by `seconds` of simulated time. Returns the events produced. */
+  skipSteps(steps: number): void {
+    this.t += Math.max(0, steps) * DT;
+  }
+
+  /** Advance by `seconds` of simulated time (rounded to whole steps). Returns the events produced. */
   advance(seconds: number): SimEvent[] {
-    const steps = Math.max(0, Math.round(seconds / DT));
+    return this.advanceSteps(Math.round(seconds / DT));
+  }
+
+  advanceSteps(steps: number): SimEvent[] {
     for (let i = 0; i < steps; i++) {
       this.updatePedals(DT);
       for (const k of this.keys) if (!k.asleep) k.step(DT);
@@ -166,6 +173,22 @@ export class Simulation {
       engaged: esc !== undefined && k.dyn.contactForce[esc] > 0.02,
       fingerForce: k.dyn.fingerForce,
     };
+  }
+}
+
+/**
+ * Turns wall-clock time into whole simulation steps, carrying the remainder to the next call,
+ * so that simulated time follows the wall clock without drifting.
+ */
+export class StepClock {
+  private carry = 0;
+
+  steps(seconds: number): number {
+    const exact = seconds / DT + this.carry;
+    // The tolerance absorbs rounding in seconds / DT (e.g. 12.999999999999998).
+    const n = Math.floor(exact + 1e-9);
+    this.carry = Math.max(0, exact - n);
+    return n;
   }
 }
 

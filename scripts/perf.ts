@@ -96,7 +96,9 @@ async function rendererThreads(during: () => Promise<void>): Promise<Record<stri
   for (const pid of pids) {
     for (const [tid, th] of threads(pid)) {
       const v = ((th.ticks - (before.get(tid)?.ticks ?? 0)) / CLK_TCK / seconds) * 100;
-      if (v >= 0.05) out[th.name] = (out[th.name] ?? 0) + v;
+      // SPLIT=1: one entry per thread (e.g. each physics worker) instead of one per thread name.
+      const key = process.env.SPLIT === '1' ? `${th.name}#${tid}` : th.name;
+      if (v >= 0.05) out[key] = (out[key] ?? 0) + v;
     }
   }
   return out;

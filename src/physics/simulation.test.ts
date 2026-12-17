@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { grandSpec } from '../actions/grand';
 import { uprightSpec } from '../actions/upright';
 import { factoryRegulation } from './model';
-import { NOTES, Recorder, Simulation, isBlack, snapshotStride } from './simulation';
+import { DT } from './keySim';
+import { NOTES, Recorder, Simulation, StepClock, isBlack, snapshotStride } from './simulation';
 
 describe('Simulation', () => {
   const sim = new Simulation(grandSpec, factoryRegulation(grandSpec));
@@ -83,6 +84,38 @@ describe.each([['grand', grandSpec], ['upright', uprightSpec]] as const)('%s: bl
     }
     sim.advance(0.6);
     for (const n of black) expect(sim.key(n)!.depth() * 1000).toBeLessThan(0.5);
+  });
+});
+
+describe('StepClock', () => {
+  it('turns wall time into whole steps without drifting', () => {
+    const clock = new StepClock();
+    let steps = 0;
+    for (let i = 0; i < 1000; i++) steps += clock.steps(0.016);
+    // 16 s of wall time is 800,000 steps of 20 µs, give or take the remainder still carried.
+    expect(DT).toBe(2e-5);
+    expect(Math.abs(steps - 800_000)).toBeLessThanOrEqual(1);
+  });
+
+  it('carries fractions of a step to the next call', () => {
+    const clock = new StepClock();
+    expect(clock.steps(DT * 0.6)).toBe(0);
+    expect(clock.steps(DT * 0.6)).toBe(1);
+    expect(clock.steps(DT * 12.5)).toBe(12);
+    expect(clock.steps(DT * 12.5)).toBe(13);
+    expect(clock.steps(0)).toBe(0);
+  });
+});
+
+describe('Simulation steps', () => {
+  it('advances and skips by whole steps', () => {
+    const sim = new Simulation(grandSpec, factoryRegulation(grandSpec), [64]);
+    const t0 = sim.t;
+    sim.key(64)!.stroke(0.4);
+    sim.advanceSteps(13);
+    expect((sim.t - t0) / DT).toBeCloseTo(13, 9);
+    sim.skipSteps(7);
+    expect((sim.t - t0) / DT).toBeCloseTo(20, 9);
   });
 });
 

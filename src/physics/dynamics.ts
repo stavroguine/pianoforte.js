@@ -62,6 +62,8 @@ export class Dynamics {
   private readonly jr: Float64Array;
   private readonly Linv: Float64Array;
   private readonly winv: Float64Array;
+  /** √winv, for the friction-cap bound. */
+  private readonly winvSqrt: Float64Array;
   private readonly out = newContactOut();
   private stringForce = 0;
   private waveA = new Float64Array(1);
@@ -102,6 +104,7 @@ export class Dynamics {
     this.L = new Float64Array(n * n);
     this.Linv = new Float64Array(n * n);
     this.winv = new Float64Array(n);
+    this.winvSqrt = new Float64Array(n);
     this.contactForce = new Float64Array(model.contacts.length);
     this.contactPen = new Float64Array(model.contacts.length);
     this.contactRate = new Float64Array(model.contacts.length);
@@ -306,6 +309,7 @@ export class Dynamics {
       let w = 0;
       for (let k = i; k < n; k++) w += Li[k * n + i] * Li[k * n + i];
       this.winv[i] = w;
+      this.winvSqrt[i] = Math.sqrt(w);
     }
   }
 
@@ -339,15 +343,28 @@ export class Dynamics {
     }
   }
 
-  private frictionCap(c: { a: RtSide; b: RtSide }, x: number, y: number, tx: number, ty: number, vt: number, dt: number): number {
+  /**
+   * Friction force `ft` limited so that, on its own, it cannot reverse the slip velocity `vt`
+   * within the step: |ft| <= FRICTION_CAP·|vt| / (w·dt), w = gᵀM⁻¹g the contact's inverse mass
+   * along the tangent.
+   *
+   * The exact w needs a solve. Since M⁻¹ is SPD, |(M⁻¹)ᵢⱼ| <= √((M⁻¹)ᵢᵢ(M⁻¹)ⱼⱼ), hence
+   * w <= (Σ|gᵢ|√(M⁻¹)ᵢᵢ)²: when ft is under half the cap that bound gives (a margin far beyond
+   * rounding), the cap cannot bind and the solve is skipped. Results are the same.
+   */
+  private capFriction(c: { a: RtSide; b: RtSide }, x: number, y: number, tx: number, ty: number, vt: number, ft: number, dt: number): number {
     const g = this.g;
     g.fill(0);
     this.applyForce(c.b.body, x, y, tx, ty, g);
     this.applyForce(c.a.body, x, y, -tx, -ty, g);
+    let bound = 0;
+    for (let i = 0; i < this.n; i++) bound += Math.abs(g[i]) * this.winvSqrt[i];
+    if (Math.abs(ft) * bound * bound * dt < 0.5 * FRICTION_CAP * Math.abs(vt)) return ft;
     cholSolve(this.L, this.n, g, this.tmp);
     let w = 0;
     for (let i = 0; i < this.n; i++) w += g[i] * this.tmp[i];
-    return w > 1e-12 ? (FRICTION_CAP * Math.abs(vt)) / (w * dt) : Infinity;
+    const cap = w > 1e-12 ? (FRICTION_CAP * Math.abs(vt)) / (w * dt) : Infinity;
+    return Math.abs(ft) > cap ? Math.sign(ft) * cap : ft;
   }
 
   private contacts(dt: number): void {
@@ -379,10 +396,7 @@ export class Dynamics {
         const vt = rvx * tx + rvy * ty;
         ft = -frictionCoefficient(c.friction, vt, VT_CONTACT) * fn;
         // The cap only binds near sticking; skip its cost while sliding fast.
-        if (Math.abs(vt) < SLIP_CAP_SPEED) {
-          const cap = this.frictionCap(c, px, py, tx, ty, vt, dt);
-          if (Math.abs(ft) > cap) ft = Math.sign(ft) * cap;
-        }
+        if (Math.abs(vt) < SLIP_CAP_SPEED) ft = this.capFriction(c, px, py, tx, ty, vt, ft, dt);
       }
       const fx = fn * nx + ft * tx;
       const fy = fn * ny + ft * ty;
